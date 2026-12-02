@@ -373,6 +373,20 @@ describe('putWithShaRetry', () => {
         expect(window.fetch).toHaveBeenCalledTimes(3);
 
     });
+
+    it('should fail immediately without retrying on 403 PAT permission error', async () => {
+        window.fetch = jest.fn().mockResolvedValue({
+            ok: false,
+            status: 403,
+            text: jest.fn().mockResolvedValue('{"message":"Resource not accessible by personal access token"}')
+        });
+
+        await expect(putWithShaRetry('http://example.com/api', { content: 'test' }, 'dummy_token', null, 3))
+            .rejects
+            .toThrow(/Resource not accessible by personal access token/);
+
+        expect(window.fetch).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe('logEvent', () => {

@@ -392,17 +392,42 @@ export function showLightboxImage(isFirstLoad = false) {
 
     // הגדרת כפתור הורדה
     if (downloadBtn) {
-        downloadBtn.onclick = () => {
+        downloadBtn.onclick = async () => {
             const match = currentImage.src.match(/(?:[?&]id=|\/d\/)([^&=]+)/);
             const dlUrl = match ? `https://lh3.googleusercontent.com/d/${match[1]}=s0` : currentImage.src;
+            const filename = `${currentImage.albumSlug}-${currentIndex + 1}.jpg`;
+            const originalHtml = downloadBtn.innerHTML;
 
-            const link = document.createElement('a');
-            link.href = dlUrl;
-            link.target = "_blank"; // מניעת החלפת הלשונית הנוכחית
-            link.download = `${currentImage.albumSlug}-${currentIndex + 1}.jpg`;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+            downloadBtn.disabled = true;
+            downloadBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+
+            try {
+                const res = await fetch(dlUrl);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const blob = await res.blob();
+                const blobUrl = URL.createObjectURL(blob);
+
+                const link = document.createElement('a');
+                link.href = blobUrl;
+                link.download = filename;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+            } catch (err) {
+                console.warn('Direct blob image download failed, using fallback:', err);
+                const link = document.createElement('a');
+                link.href = dlUrl;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.download = filename;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            } finally {
+                downloadBtn.disabled = false;
+                downloadBtn.innerHTML = originalHtml;
+            }
         };
     }
 

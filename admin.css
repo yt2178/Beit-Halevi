@@ -1318,14 +1318,18 @@ html, body {
 .news-item-checkbox {
     width: 20px;
     height: 20px;
+    flex-shrink: 0;
     cursor: pointer;
     margin-left: 15px;
+    margin-right: 0;
     accent-color: var(--secondary-color);
 }
 
 .news-item-admin {
     display: flex;
+    justify-content: flex-start;
     align-items: center;
+    text-align: right;
     background: #fff;
     padding: 15px;
     border-radius: 12px;
@@ -1333,6 +1337,61 @@ html, body {
     box-shadow: 0 2px 8px rgba(0,0,0,0.05);
     border: 1px solid #eef2f7;
     transition: transform 0.2s;
+}
+
+.news-item-admin .item-details {
+    flex: 1;
+    min-width: 0;
+    text-align: right;
+}
+
+.news-item-admin .item-actions {
+    flex-shrink: 0;
+}
+
+/* Messages loading progress & error state */
+.messages-loading-state {
+    text-align: center;
+    padding: 32px 20px;
+    color: var(--text-muted);
+}
+
+.messages-loading-state i {
+    font-size: 2rem;
+    color: var(--secondary-color);
+    margin-bottom: 12px;
+}
+
+.messages-progress-track {
+    width: 100%;
+    max-width: 340px;
+    height: 10px;
+    background: #e2e8f0;
+    border-radius: 999px;
+    margin: 12px auto 8px;
+    overflow: hidden;
+}
+
+.messages-progress-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #1a4b84, #3b82f6);
+    border-radius: 999px;
+    transition: width 0.25s ease;
+}
+
+.messages-error-state {
+    text-align: center;
+    padding: 28px 20px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: 12px;
+    color: #991b1b;
+}
+
+.messages-error-state p {
+    margin: 8px 0 14px;
+    line-height: 1.5;
 }
 
 .news-item-admin:hover {

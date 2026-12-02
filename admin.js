@@ -592,7 +592,11 @@ async function fetchDeletedMessages() {
     return [];
 }
 
+const REPLY_FROM_EMAIL = 'beit.halevi.6@gmail.com';
+
 async function fetchMessagesFromSheet() {
+    const errors = [];
+
     if (APPS_SCRIPT_URL) {
         try {
             const response = await window.fetch(APPS_SCRIPT_URL, {
@@ -607,20 +611,32 @@ async function fetchMessagesFromSheet() {
                 if (data.success && Array.isArray(data.rows)) {
                     return data.rows;
                 }
+                errors.push(`שרת Apps Script החזיר שגיאה: ${data.error || 'תגובה לא תקינה מהשרת'}`);
+            } else {
+                errors.push(`שרת Apps Script החזיר שגיאת HTTP ${response.status}`);
             }
         } catch (e) {
             console.warn("Apps Script messages fetch error, trying fallback:", e);
+            errors.push(`חיבור ל-Apps Script נכשל: ${e.message}`);
         }
+    } else {
+        errors.push('לא הוגדרה כתובת APPS_SCRIPT_URL');
     }
 
     if (MESSAGES_SHEET_URL && !MESSAGES_SHEET_URL.includes("נא_להזין")) {
-        const response = await window.fetch(MESSAGES_SHEET_URL);
-        if (response.ok) {
-            const csvData = await response.text();
-            return parseCSV(csvData);
+        try {
+            const response = await window.fetch(MESSAGES_SHEET_URL);
+            if (response.ok) {
+                const csvData = await response.text();
+                return parseCSV(csvData);
+            }
+            errors.push(`גיליון הגיבוי (CSV) החזיר שגיאת HTTP ${response.status}`);
+        } catch (e) {
+            errors.push(`טעינת גיליון הגיבוי נכשלה: ${e.message}`);
         }
     }
-    throw new Error('Failed to load messages sheet');
+
+    throw new Error(errors.join(' | ') || 'לא ניתן לטעון את גיליון ההודעות');
 }
 
 function createMessageCardElement(timestamp, name, email, body, messageId) {
@@ -653,13 +669,25 @@ function createMessageCardElement(timestamp, name, email, body, messageId) {
     deleteBtn.appendChild(document.createTextNode(' מחק'));
     // Listener removed - handled by delegated listener
 
+    const cleanEmail = (email || '').trim();
+    const hasValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail);
+
     const replyBtn = document.createElement('a');
     replyBtn.className = 'premium-btn small secondary reply-btn';
     replyBtn.target = "_blank";
+    replyBtn.rel = "noopener noreferrer";
     const subject = encodeURIComponent("תגובה לפנייתך באתר ישיבת בית הלוי");
-    const mailBody = encodeURIComponent(`שלום ${name},\n\nבהמשך להודעתך באתר:\n"${body}"\n\n---`);
-    replyBtn.href = `https://mail.google.com/mail/?view=cm&fs=1&to=${email}&su=${subject}&body=${mailBody}`;
-    replyBtn.title = "לחץ כאן כדי להשיב באמצעות Gmail בדפדפן";
+    const mailBody = encodeURIComponent(`שלום ${name || ''},\n\nבהמשך להודעתך באתר:\n"${body || ''}"\n\n---\nישיבת בית הלוי`);
+    if (hasValidEmail) {
+        replyBtn.href = `https://mail.google.com/mail/?view=cm&fs=1&authuser=${encodeURIComponent(REPLY_FROM_EMAIL)}&to=${encodeURIComponent(cleanEmail)}&su=${subject}&body=${mailBody}`;
+        replyBtn.title = `השב אך ורק מהמייל ${REPLY_FROM_EMAIL}`;
+    } else {
+        replyBtn.href = '#';
+        replyBtn.setAttribute('aria-disabled', 'true');
+        replyBtn.title = 'לא ניתן להשיב — לא צוינה כתובת אימייל תקינה';
+        replyBtn.style.opacity = '0.5';
+        replyBtn.style.pointerEvents = 'none';
+    }
     replyBtn.style.textDecoration = 'none';
     const replyIcon = document.createElement('i');
     replyIcon.className = 'fas fa-reply';
@@ -701,11 +729,43 @@ async function loadAndRenderMessages() {
         return;
     }
 
+    // הצגת חיווי טעינה עם אחוזים
+    container.replaceChildren();
+    const loadingDiv = document.createElement('div');
+    loadingDiv.className = 'messages-loading-state';
+    const spinner = document.createElement('i');
+    spinner.className = 'fas fa-spinner fa-spin';
+    const loadingLabel = document.createElement('p');
+    loadingLabel.textContent = 'טוען הודעות מהאתר... 15%';
+    const track = document.createElement('div');
+    track.className = 'messages-progress-track';
+    const fill = document.createElement('div');
+    fill.className = 'messages-progress-fill';
+    fill.style.width = '15%';
+    track.appendChild(fill);
+    loadingDiv.appendChild(spinner);
+    loadingDiv.appendChild(loadingLabel);
+    loadingDiv.appendChild(track);
+    container.appendChild(loadingDiv);
+
+    const setLoadingProgress = (percent, text) => {
+        fill.style.width = `${percent}%`;
+        loadingLabel.textContent = `${text} ${percent}%`;
+    };
+
     try {
-        const [deletedMessages, rows] = await Promise.all([
-            fetchDeletedMessages(),
-            fetchMessagesFromSheet()
-        ]);
+        setLoadingProgress(35, 'טוען הודעות שנמחקו ונתוני שרת...');
+        const deletedPromise = fetchDeletedMessages().then(res => {
+            setLoadingProgress(65, 'מושך הודעות מ-Google Sheets...');
+            return res;
+        });
+        const rowsPromise = fetchMessagesFromSheet().then(res => {
+            setLoadingProgress(85, 'מעבד הודעות...');
+            return res;
+        });
+
+        const [deletedMessages, rows] = await Promise.all([deletedPromise, rowsPromise]);
+        setLoadingProgress(100, 'הושלם!');
 
         container.replaceChildren();
         if (rows.length <= 1) {
@@ -749,11 +809,21 @@ async function loadAndRenderMessages() {
             container.appendChild(emptyState);
         }
     } catch (err) {
-        const p = document.createElement('p');
-        p.style.cssText = 'color:red; text-align:center;';
-        p.textContent = 'שגיאה בטעינת הודעות: ' + err.message;
-        container.replaceChildren();
-        container.appendChild(p);
+        const errorBox = document.createElement('div');
+        errorBox.className = 'messages-error-state';
+        const errTitle = document.createElement('strong');
+        errTitle.textContent = '❌ שגיאה בטעינת הודעות מהאתר';
+        const errReason = document.createElement('p');
+        errReason.textContent = `סיבת השגיאה: ${err.message}`;
+        const retryBtn = document.createElement('button');
+        retryBtn.className = 'premium-btn small';
+        retryBtn.textContent = 'נסה שוב';
+        retryBtn.addEventListener('click', () => loadAndRenderMessages());
+
+        errorBox.appendChild(errTitle);
+        errorBox.appendChild(errReason);
+        errorBox.appendChild(retryBtn);
+        container.replaceChildren(errorBox);
     }
 }
 

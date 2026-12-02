@@ -393,10 +393,20 @@ export async function putWithShaRetry(API_URL, payloadObj, token, initialSha = n
 
             // other errors: attach message and throw
             const txt = await res.text().catch(() => '');
+            if (res.status === 401 || res.status === 403) {
+                const isPatScopeError = res.status === 403 && txt.includes('Resource not accessible by personal access token');
+                const authErr = new Error(
+                    isPatScopeError
+                        ? `אין לטוקן GitHub הרשאת כתיבה למאגר ${REPO_NAME} (403: Resource not accessible by personal access token). יש לעדכן טוקן עם הרשאת Contents: Read and write.`
+                        : `GitHub PUT failed: ${res.status} ${txt}`
+                );
+                authErr.noRetry = true;
+                throw authErr;
+            }
             throw new Error(`GitHub PUT failed: ${res.status} ${txt}`);
         } catch (err) {
             lastErr = err;
-            if (attempt === maxRetries) throw lastErr;
+            if (err.noRetry || attempt === maxRetries) throw lastErr;
             await new Promise(r => setTimeout(r, 800 * attempt));
         }
     }

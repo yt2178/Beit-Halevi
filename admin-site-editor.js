@@ -329,7 +329,7 @@ export async function pingIndexNow() {
     try {
         const key = '24896f10ac3d42c5a84385b89040c587';
         const keyLocation = 'https://yt2178.github.io/24896f10ac3d42c5a84385b89040c587.txt';
-        const url = 'https://yt2178.github.io/Beit-Halevi/';
+        const url = 'https://yt2178.github.io/';
         const endpoint = `https://api.indexnow.org/indexnow?url=${encodeURIComponent(url)}&key=${key}&keyLocation=${encodeURIComponent(keyLocation)}`;
         
         await fetch(endpoint, { mode: 'no-cors' });
