@@ -3,9 +3,12 @@
 // ============================================================
 
 import {
-    REPO_OWNER, REPO_NAME, JSON_FILE_PATH, HISTORY_JSON_PATH,
+    REPO_OWNER, REPO_NAME, JSON_FILE_PATH, HISTORY_JSON_PATH, SUB_ADMINS_JSON_PATH,
+    SUB_ADMIN_TOKEN_SENTINEL,
     MESSAGES_SHEET_URL, APPS_SCRIPT_URL, getAppsScriptSecret,
     GITHUB_TOKEN, updateGithubAuth,
+    isSubAdminMode, hasAdminPermission, getSubAdminSession, setSubAdminSession,
+    clearSubAdminSession, hashPasswordSha256, syncServerGithubToken, githubApiFetch,
     showStatus, hideStatus, encodeToBase64, decodeBase64ToUtf8,
     initGoogleLogin, logEvent,
     sendPushNotification,
@@ -200,6 +203,8 @@ const historySection = document.getElementById('history-section');
 const messagesSection = document.getElementById('messages-section');
 const tasksSection = document.getElementById('tasks-section');
 const siteSection = document.getElementById('site-section');
+const analyticsSection = document.getElementById('analytics-section');
+const usersSection = document.getElementById('users-section');
 const loginForm = document.getElementById('login-form');
 const addNewsForm = document.getElementById('add-news-form');
 const loginMessage = document.getElementById('login-message');
@@ -238,6 +243,29 @@ function getFinalSlug(title, date) {
     return `${date}-${titleSlug}`;
 }
 
+const PERMISSION_MAP = [
+    { perm: 'news', cardId: 'nav-news-btn', bnavId: 'bnav-news', sectionId: 'news-section', label: 'ניהול ידיעות' },
+    { perm: 'gallery', cardId: 'nav-gallery-btn', bnavId: 'bnav-gallery', sectionId: 'gallery-section', label: 'ניהול גלריה' },
+    { perm: 'messages', cardId: 'nav-messages-btn', bnavId: 'bnav-messages', sectionId: 'messages-section', label: 'הודעות מהאתר' },
+    { perm: 'tasks', cardId: 'nav-tasks-btn', bnavId: 'bnav-tasks', sectionId: 'tasks-section', label: 'משימות מנהלים' },
+    { perm: 'history', cardId: 'nav-history-btn', bnavId: null, sectionId: 'history-section', label: 'היסטוריית פעולות' },
+    { perm: 'analytics', cardId: 'nav-analytics-btn', bnavId: null, sectionId: 'analytics-section', label: 'אנליטיקס וחיפוש' },
+    { perm: 'site', cardId: 'nav-site-btn', bnavId: 'bnav-site', sectionId: 'site-section', label: 'הגדרות האתר' }
+];
+
+function applyPermissionsUI() {
+    const subMode = isSubAdminMode();
+    PERMISSION_MAP.forEach(({ perm, cardId, bnavId }) => {
+        const allowed = hasAdminPermission(perm);
+        const card = cardId ? document.getElementById(cardId) : null;
+        if (card) card.style.display = allowed ? '' : 'none';
+        const bnav = bnavId ? document.getElementById(bnavId) : null;
+        if (bnav) bnav.style.display = allowed ? '' : 'none';
+    });
+    const usersBtn = document.getElementById('nav-users-btn');
+    if (usersBtn) usersBtn.style.display = subMode ? 'none' : '';
+}
+
 // הצגת/הסתרת פאנל הניהול
 function showAdminPanel() {
     if (GITHUB_TOKEN && sessionStorage.getItem(GITHUB_TOKEN_KEY)) {
@@ -245,20 +273,23 @@ function showAdminPanel() {
         dashboardSection.style.display = 'block';
 
         // הסתרת כל השאר
-        [newsSection, gallerySection, historySection, messagesSection, siteSection, tasksSection].forEach(s => {
+        [newsSection, gallerySection, historySection, messagesSection, siteSection, tasksSection, analyticsSection, usersSection].forEach(s => {
             if (s) s.style.display = 'none';
         });
+
+        applyPermissionsUI();
 
         const lBtn = document.getElementById('logout-btn');
         if (lBtn) lBtn.style.display = 'inline-block';
 
-        loadAndRenderNewsList();
-        loadAndRenderGallery();
+        if (hasAdminPermission('news')) loadAndRenderNewsList();
+        if (hasAdminPermission('gallery')) loadAndRenderGallery();
+        if (hasAdminPermission('messages')) updateMessagesBadgeCount();
 
         // [חדש] עדכון תצוגת תפריט תחתון
         window.dispatchEvent(new Event('admin-login-success'));
     } else {
-        [dashboardSection, newsSection, gallerySection, historySection, messagesSection, siteSection, tasksSection].forEach(s => {
+        [dashboardSection, newsSection, gallerySection, historySection, messagesSection, siteSection, tasksSection, analyticsSection, usersSection].forEach(s => {
             if (s) s.style.display = 'none';
         });
         loginSection.style.display = 'block';
@@ -271,6 +302,7 @@ function showAdminPanel() {
 
 function logout() {
     if (confirm('האם אתה בטוח שברצונך לצאת?')) {
+        clearSubAdminSession();
         sessionStorage.removeItem(GITHUB_TOKEN_KEY);
         sessionStorage.removeItem(GITHUB_USERNAME_KEY);
         sessionStorage.removeItem('onesignal_rest_key');
@@ -287,11 +319,24 @@ function logout() {
             const customGroup = document.getElementById('custom-admin-name-group');
             if (customGroup) customGroup.style.display = 'none';
         }
+        if (document.getElementById('sub-admin-login-form')) {
+            document.getElementById('sub-admin-login-form').reset();
+        }
     }
 }
 
 function navigateTo(sectionId) {
-    const sections = [dashboardSection, newsSection, gallerySection, historySection, messagesSection, siteSection, tasksSection];
+    if (sectionId === 'users-section' && isSubAdminMode()) {
+        showToast('אין לך הרשאה לניהול משתמשים', 2000, 'error');
+        return;
+    }
+    const permEntry = PERMISSION_MAP.find(p => p.sectionId === sectionId);
+    if (permEntry && !hasAdminPermission(permEntry.perm)) {
+        showToast('אין לך הרשאה לגשת לאזור זה', 2000, 'error');
+        return;
+    }
+
+    const sections = [dashboardSection, newsSection, gallerySection, historySection, messagesSection, siteSection, tasksSection, analyticsSection, usersSection];
     sections.forEach(s => { if (s) s.style.display = 'none'; });
     const target = document.getElementById(sectionId);
     if (target) target.style.display = 'block';
@@ -299,6 +344,7 @@ function navigateTo(sectionId) {
     if (sectionId === 'history-section') loadAndRenderHistory();
     if (sectionId === 'messages-section') loadAndRenderMessages();
     if (sectionId === 'tasks-section') loadAndRenderTasks();
+    if (sectionId === 'users-section') loadAndRenderSubAdmins();
     if (sectionId === 'news-section') {
         setDefaultNewsDate();
         initDraftAutosave();
@@ -438,7 +484,7 @@ async function performDelete(slugs) {
     const API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/" + JSON_FILE_PATH;
 
     try {
-        const fileResponse = await window.fetch(API_URL, {
+        const fileResponse = await githubApiFetch(API_URL, {
             headers: { 'Authorization': "token " + GITHUB_TOKEN },
             cache: 'no-store'
         });
@@ -487,7 +533,7 @@ async function loadAndRenderNewsList() {
     const API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/" + JSON_FILE_PATH;
 
     try {
-        const fileResponse = await window.fetch(API_URL, {
+        const fileResponse = await githubApiFetch(API_URL, {
             headers: { 'Authorization': "token " + GITHUB_TOKEN },
             cache: 'no-store'
         });
@@ -509,7 +555,7 @@ async function loadAndRenderHistory() {
 
     try {
         const API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/" + HISTORY_JSON_PATH;
-        const response = await window.fetch(API_URL, {
+        const response = await githubApiFetch(API_URL, {
             headers: { 'Authorization': "token " + GITHUB_TOKEN },
             cache: 'no-store'
         });
@@ -579,7 +625,7 @@ function getIconForType(type) {
 async function fetchDeletedMessages() {
     try {
         const delUrl = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/data/deleted_messages.json";
-        const delRes = await window.fetch(delUrl, {
+        const delRes = await githubApiFetch(delUrl, {
             headers: { 'Authorization': "token " + GITHUB_TOKEN }
         });
         if (delRes.ok) {
@@ -677,7 +723,9 @@ function createMessageCardElement(timestamp, name, email, body, messageId) {
     replyBtn.target = "_blank";
     replyBtn.rel = "noopener noreferrer";
     const subject = encodeURIComponent("תגובה לפנייתך באתר ישיבת בית הלוי");
-    const mailBody = encodeURIComponent(`שלום ${name || ''},\n\nבהמשך להודעתך באתר:\n"${body || ''}"\n\n---\nישיבת בית הלוי`);
+    const rawBody = (body || '').trim();
+    const shortExcerpt = rawBody.length > 300 ? rawBody.slice(0, 300) + '...' : rawBody;
+    const mailBody = encodeURIComponent(`שלום ${name || ''},\n\nבהמשך להודעתך באתר:\n"${shortExcerpt}"\n\n---\nישיבת בית הלוי`);
     if (hasValidEmail) {
         replyBtn.href = `https://mail.google.com/mail/?view=cm&fs=1&authuser=${encodeURIComponent(REPLY_FROM_EMAIL)}&to=${encodeURIComponent(cleanEmail)}&su=${subject}&body=${mailBody}`;
         replyBtn.title = `השב אך ורק מהמייל ${REPLY_FROM_EMAIL}`;
@@ -708,6 +756,39 @@ function createMessageCardElement(timestamp, name, email, body, messageId) {
     div.appendChild(bodyDiv);
 
     return div;
+}
+
+function setMessagesBadge(count) {
+    const badge = document.getElementById('messages-badge');
+    if (!badge) return;
+    if (count > 0) {
+        badge.textContent = count > 99 ? '99+' : String(count);
+        badge.style.display = 'inline-flex';
+    } else {
+        badge.style.display = 'none';
+    }
+}
+
+async function updateMessagesBadgeCount() {
+    try {
+        const [deletedMessages, rows] = await Promise.all([
+            fetchDeletedMessages(),
+            fetchMessagesFromSheet()
+        ]);
+        if (!Array.isArray(rows) || rows.length <= 1) {
+            setMessagesBadge(0);
+            return;
+        }
+        const visibleCount = rows.slice(1).filter((row) => {
+            if (!Array.isArray(row) || row.length < 4) return false;
+            const [timestamp, , email] = row;
+            const messageId = `${timestamp}-${email}`;
+            return !deletedMessages.includes(messageId);
+        }).length;
+        setMessagesBadge(visibleCount);
+    } catch (e) {
+        console.warn('Could not update messages badge count:', e);
+    }
 }
 
 // [חדש] טעינה ורינדור של הודעות (מתוך Google Sheets) - תומך במחיקה מקומית
@@ -797,6 +878,8 @@ async function loadAndRenderMessages() {
             container.appendChild(messageCard);
         });
 
+        setMessagesBadge(visibleCount);
+
         if (visibleCount === 0) {
             const emptyState = document.createElement('div');
             emptyState.className = 'empty-state';
@@ -838,7 +921,7 @@ async function handleDeleteMessage(messageId) {
         let deletedMessages = [];
         let sha = null;
 
-        const res = await window.fetch(API_URL, {
+        const res = await githubApiFetch(API_URL, {
             headers: { 'Authorization': "token " + GITHUB_TOKEN },
             cache: 'no-store'
         });
@@ -886,7 +969,7 @@ async function handleEditNews(slug) {
     const API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/" + JSON_FILE_PATH;
 
     try {
-        const fileResponse = await window.fetch(API_URL, {
+        const fileResponse = await githubApiFetch(API_URL, {
             headers: {
                 'Authorization': "token " + GITHUB_TOKEN,
                 'Content-Type': 'application/json'
@@ -952,7 +1035,7 @@ async function handleSaveNews(e) {
     const API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/" + JSON_FILE_PATH;
 
     try {
-        const fileResponse = await window.fetch(API_URL, {
+        const fileResponse = await githubApiFetch(API_URL, {
             headers: { 'Authorization': "token " + GITHUB_TOKEN },
             cache: 'no-store'
         });
@@ -1047,12 +1130,16 @@ async function initAdmin() {
         initGoogleLogin();
     }
 
-    // בדיקת תוקף הטוקן מול GitHub בכל כניסה לדף
+    // בדיקת תוקף הטוקן מול GitHub בכל כניסה לדף (מדלג במצב מנהל משנה)
     const tokenToCheck = sessionStorage.getItem(GITHUB_TOKEN_KEY) || GITHUB_TOKEN;
-    if (tokenToCheck) {
+    if (tokenToCheck === SUB_ADMIN_TOKEN_SENTINEL && getSubAdminSession()) {
+        const sess = getSubAdminSession();
+        updateGithubAuth(SUB_ADMIN_TOKEN_SENTINEL, sess.username);
+    } else if (tokenToCheck) {
         const isValid = await verifyGitHubToken(tokenToCheck);
         if (!isValid) {
             // הטוקן פג תוקפו – נקה sessionstorage והצג הודעה
+            clearSubAdminSession();
             sessionStorage.removeItem(GITHUB_TOKEN_KEY);
             sessionStorage.removeItem(GITHUB_USERNAME_KEY);
             sessionStorage.removeItem('onesignal_rest_key');
@@ -1073,11 +1160,90 @@ async function initAdmin() {
             errMsg.textContent = '⚠️ הטוקן שנשמר אינו תקין, פג תוקפו, או שאין לו הרשאות כתיבה למאגר. נא להזין טוקן תקין.';
             return;
         }
+        // סנכרון טוקן שרת עבור מנהלי משנה ברקע
+        syncServerGithubToken(tokenToCheck);
     } else {
         updateGithubAuth(null, null);
     }
 
     showAdminPanel();
+
+    // החלפת לשוניות כניסה (מנהל משנה / מנהל ראשי)
+    const tabSubLogin = document.getElementById('tab-sub-admin-login');
+    const tabMainLogin = document.getElementById('tab-main-admin-login');
+    const subLoginForm = document.getElementById('sub-admin-login-form');
+    if (tabSubLogin && tabMainLogin && subLoginForm && loginForm) {
+        tabSubLogin.addEventListener('click', () => {
+            subLoginForm.style.display = 'block';
+            loginForm.style.display = 'none';
+            tabSubLogin.classList.remove('secondary');
+            tabSubLogin.style.background = '#1a4b84';
+            tabMainLogin.classList.add('secondary');
+            tabMainLogin.style.background = '';
+        });
+        tabMainLogin.addEventListener('click', () => {
+            subLoginForm.style.display = 'none';
+            loginForm.style.display = 'block';
+            tabMainLogin.classList.remove('secondary');
+            tabMainLogin.style.background = '#1a4b84';
+            tabSubLogin.classList.add('secondary');
+            tabSubLogin.style.background = '';
+        });
+    }
+
+    if (subLoginForm) {
+        subLoginForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const username = (document.getElementById('sub-admin-username')?.value || '').trim();
+            const password = document.getElementById('sub-admin-password')?.value || '';
+            const msgEl = document.getElementById('sub-login-message');
+            if (msgEl) msgEl.textContent = '';
+
+            if (!username || !password) {
+                if (msgEl) msgEl.textContent = 'נא להזין שם משתמש וסיסמה.';
+                return;
+            }
+
+            showStatus('מאמת פרטי התחברות...', 40);
+            try {
+                const passwordHash = await hashPasswordSha256(password);
+                const res = await window.fetch(APPS_SCRIPT_URL, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        action: 'subAdminLogin',
+                        secret: getAppsScriptSecret(),
+                        username,
+                        passwordHash
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    throw new Error(data.error || 'שם משתמש או סיסמה שגויים');
+                }
+                setSubAdminSession({
+                    username: data.username,
+                    passwordHash,
+                    permissions: Array.isArray(data.permissions) ? data.permissions : []
+                });
+                sessionStorage.setItem(GITHUB_USERNAME_KEY, data.username);
+                sessionStorage.setItem(GITHUB_TOKEN_KEY, SUB_ADMIN_TOKEN_SENTINEL);
+                updateGithubAuth(SUB_ADMIN_TOKEN_SENTINEL, data.username);
+
+                showStatus('התחברות הצליחה! ברוך הבא.', 100);
+                logEvent('התחבר כמנהל משנה', 'login');
+                setTimeout(() => {
+                    hideStatus();
+                    showAdminPanel();
+                    if (!data.hasServerToken) {
+                        showToast('⚠️ שים לב: המנהל הראשי טרם סנכרן הרשאת שרת (ניתן לצפות, לשמירה נדרש סנכרון חד-פעמי)', 5000, 'error');
+                    }
+                }, 800);
+            } catch (err) {
+                hideStatus();
+                if (msgEl) msgEl.textContent = err.message || 'שגיאה בהתחברות';
+            }
+        });
+    }
 
     // אתחול בחירת שם מנהל
     const adminNameSelect = document.getElementById('admin-name-select');
@@ -1138,6 +1304,20 @@ async function initAdmin() {
         navigateTo('site-section');
         await loadSiteConfig();
     });
+    document.getElementById('nav-users-btn')?.addEventListener('click', () => navigateTo('users-section'));
+    document.getElementById('sync-server-token-btn')?.addEventListener('click', async () => {
+        if (!GITHUB_TOKEN || isSubAdminMode()) return;
+        showStatus('מסנכרן הרשאת שרת למנהלי משנה...', 50);
+        const ok = await syncServerGithubToken(GITHUB_TOKEN);
+        if (ok) {
+            showStatus('הרשאת השרת סונכרנה בהצלחה! ✅', 100);
+            setTimeout(hideStatus, 1500);
+        } else {
+            showStatus('שגיאה בסנכרון מול Google Apps Script. יש לוודא שהגרסה החדשה של Code.gs פרוסה.', null, true);
+        }
+    });
+    document.getElementById('sub-admin-user-form')?.addEventListener('submit', handleSaveSubAdmin);
+    document.getElementById('cancel-sub-admin-edit')?.addEventListener('click', resetSubAdminForm);
     document.getElementById('save-all-site-settings')?.addEventListener('click', saveAllSiteSettings);
     document.getElementById('ping-indexnow-btn')?.addEventListener('click', pingIndexNow);
 
@@ -1264,6 +1444,7 @@ if (loginForm) {
                 sessionStorage.setItem(GITHUB_TOKEN_KEY, tokenInput);
 
                 showStatus('התחברות הצליחה! ברוך הבא.', 100);
+                syncServerGithubToken(tokenInput);
                 logEvent('התחבר למערכת', 'login');
                 setTimeout(() => {
                     hideStatus();
@@ -1280,4 +1461,187 @@ if (loginForm) {
 
 if (addNewsForm) {
     addNewsForm.addEventListener('submit', handleSaveNews);
+}
+
+// ============================================================
+// ניהול משתמשים והרשאות (מנהלי משנה) - למנהל הראשי בלבד
+// ============================================================
+let cachedSubAdmins = [];
+let cachedSubAdminsSha = null;
+
+async function fetchSubAdminsFromGitHub() {
+    const API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/${SUB_ADMINS_JSON_PATH}`;
+    const res = await githubApiFetch(API_URL, { cache: 'no-store' });
+    if (res.status === 404) {
+        return { users: [], sha: null };
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const users = JSON.parse(decodeBase64ToUtf8((data.content || '').replace(/\n/g, '')) || '[]');
+    return { users: Array.isArray(users) ? users : [], sha: data.sha };
+}
+
+function resetSubAdminForm() {
+    const form = document.getElementById('sub-admin-user-form');
+    if (form) form.reset();
+    const orig = document.getElementById('edit-sub-admin-original-name');
+    if (orig) orig.value = '';
+    const pass = document.getElementById('new-sub-admin-password');
+    if (pass) pass.required = true;
+    const cancel = document.getElementById('cancel-sub-admin-edit');
+    if (cancel) cancel.style.display = 'none';
+}
+
+async function loadAndRenderSubAdmins() {
+    const container = document.getElementById('sub-admins-list-container');
+    if (!container || isSubAdminMode()) return;
+    container.textContent = 'טוען משתמשים...';
+    try {
+        const { users, sha } = await fetchSubAdminsFromGitHub();
+        cachedSubAdmins = users;
+        cachedSubAdminsSha = sha;
+        container.replaceChildren();
+        if (users.length === 0) {
+            const p = document.createElement('p');
+            p.style.cssText = 'text-align:center; color:#64748b;';
+            p.textContent = 'טרם נוצרו מנהלי משנה.';
+            container.appendChild(p);
+            return;
+        }
+        users.forEach((u) => {
+            const row = document.createElement('div');
+            row.className = 'news-item-admin';
+
+            const details = document.createElement('div');
+            details.className = 'item-details';
+            const info = document.createElement('div');
+            const nameH3 = document.createElement('h3');
+            nameH3.textContent = u.username;
+            const permsP = document.createElement('p');
+            const labels = (u.permissions || []).map(p => PERMISSION_MAP.find(m => m.perm === p)?.label || p);
+            permsP.textContent = labels.length ? `הרשאות: ${labels.join(' • ')}` : 'ללא הרשאות';
+            info.appendChild(nameH3);
+            info.appendChild(permsP);
+            details.appendChild(info);
+
+            const actions = document.createElement('div');
+            actions.className = 'item-actions';
+
+            const editBtn = document.createElement('button');
+            editBtn.className = 'premium-btn small';
+            editBtn.textContent = 'ערוך';
+            editBtn.addEventListener('click', () => {
+                document.getElementById('edit-sub-admin-original-name').value = u.username;
+                document.getElementById('new-sub-admin-username').value = u.username;
+                const passEl = document.getElementById('new-sub-admin-password');
+                if (passEl) {
+                    passEl.value = '';
+                    passEl.required = false;
+                }
+                document.querySelectorAll('.sub-perm-cb').forEach(cb => {
+                    cb.checked = (u.permissions || []).includes(cb.value);
+                });
+                const cancel = document.getElementById('cancel-sub-admin-edit');
+                if (cancel) cancel.style.display = 'inline-block';
+            });
+
+            const delBtn = document.createElement('button');
+            delBtn.className = 'premium-btn small danger';
+            delBtn.textContent = 'מחק';
+            delBtn.addEventListener('click', () => handleDeleteSubAdmin(u.username));
+
+            actions.appendChild(editBtn);
+            actions.appendChild(delBtn);
+            row.appendChild(details);
+            row.appendChild(actions);
+            container.appendChild(row);
+        });
+    } catch (err) {
+        container.textContent = `שגיאה בטעינת משתמשים: ${err.message}`;
+    }
+}
+
+async function handleSaveSubAdmin(e) {
+    e.preventDefault();
+    if (isSubAdminMode()) return;
+
+    const origName = (document.getElementById('edit-sub-admin-original-name')?.value || '').trim();
+    const username = (document.getElementById('new-sub-admin-username')?.value || '').trim();
+    const password = document.getElementById('new-sub-admin-password')?.value || '';
+    const permissions = Array.from(document.querySelectorAll('.sub-perm-cb:checked')).map(cb => cb.value);
+
+    if (!username) {
+        showStatus('נא להזין שם משתמש', null, true);
+        return;
+    }
+    if (!origName && !password) {
+        showStatus('נא להזין סיסמה למשתמש חדש', null, true);
+        return;
+    }
+    if (permissions.length === 0) {
+        showStatus('נא לבחור לפחות הרשאה אחת', null, true);
+        return;
+    }
+
+    showStatus('שומר משתמש...', 40);
+    try {
+        const { users, sha } = await fetchSubAdminsFromGitHub();
+        const existingIdx = users.findIndex(u => u.username === (origName || username));
+        let passwordHash = existingIdx >= 0 ? users[existingIdx].passwordHash : '';
+        if (password) {
+            passwordHash = await hashPasswordSha256(password);
+        }
+
+        const record = {
+            username,
+            passwordHash,
+            permissions,
+            updatedAt: new Date().toISOString()
+        };
+        if (existingIdx >= 0) {
+            users[existingIdx] = { ...users[existingIdx], ...record };
+        } else {
+            users.push({ ...record, createdAt: new Date().toISOString() });
+        }
+
+        const API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/${SUB_ADMINS_JSON_PATH}`;
+        const res = await putWithShaRetry(API_URL, {
+            message: `עדכון משתמש מנהל משנה: ${username}`,
+            content: encodeToBase64(JSON.stringify(users, null, 2)),
+            branch: 'main'
+        }, GITHUB_TOKEN, sha, 3);
+
+        if (!res || !res.ok) throw new Error('שמירה ל-GitHub נכשלה');
+        await syncServerGithubToken(GITHUB_TOKEN);
+        logEvent(`עדכן הרשאות משתמש: ${username}`, 'users');
+        resetSubAdminForm();
+        showStatus('המשתמש נשמר בהצלחה! ✅', 100);
+        setTimeout(hideStatus, 1500);
+        await loadAndRenderSubAdmins();
+    } catch (err) {
+        handleApiError(err);
+    }
+}
+
+async function handleDeleteSubAdmin(username) {
+    if (isSubAdminMode()) return;
+    if (!confirm(`למחוק את המשתמש "${username}"?`)) return;
+    showStatus('מוחק משתמש...', 50);
+    try {
+        const { users, sha } = await fetchSubAdminsFromGitHub();
+        const updated = users.filter(u => u.username !== username);
+        const API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/${SUB_ADMINS_JSON_PATH}`;
+        const res = await putWithShaRetry(API_URL, {
+            message: `מחיקת משתמש מנהל משנה: ${username}`,
+            content: encodeToBase64(JSON.stringify(updated, null, 2)),
+            branch: 'main'
+        }, GITHUB_TOKEN, sha, 3);
+        if (!res || !res.ok) throw new Error('מחיקה נכשלה');
+        logEvent(`מחק משתמש: ${username}`, 'users');
+        showStatus('המשתמש נמחק', 100);
+        setTimeout(hideStatus, 1200);
+        await loadAndRenderSubAdmins();
+    } catch (err) {
+        handleApiError(err);
+    }
 }

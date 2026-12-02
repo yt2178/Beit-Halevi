@@ -4,7 +4,7 @@ import {
     uploadFileToDrive, makeFilePublic,
     googleLogin, APPS_SCRIPT_URL,
     showStatus, hideStatus,
-    logEvent, putWithShaRetry, sendPushNotification
+    logEvent, putWithShaRetry, sendPushNotification, githubApiFetch
 } from './admin-core.js';
 
 let editingAlbumIndex = null; // לאחסן אם עורכים אלבום קיים
@@ -171,7 +171,7 @@ export async function loadAndRenderGallery() {
     const API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/" + GALLERY_JSON_PATH;
 
     try {
-        const response = await window.fetch(API_URL, {
+        const response = await githubApiFetch(API_URL, {
             headers: { 'Authorization': "token " + GITHUB_TOKEN },
             cache: 'no-store'
         });
@@ -336,7 +336,7 @@ async function deleteAlbum(indexToDelete) {
 
     try {
         const API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/" + GALLERY_JSON_PATH;
-        const fileResponse = await window.fetch(API_URL, {
+        const fileResponse = await githubApiFetch(API_URL, {
             headers: { 'Authorization': "token " + GITHUB_TOKEN },
             cache: 'no-store'
         });
@@ -594,7 +594,7 @@ async function handleGallerySubmit(e) {
         // 1. השגת הקובץ הנוכחי
         showStatus('ניגש למאגר הנתונים ב-GitHub...', 35);
         const API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/" + GALLERY_JSON_PATH;
-        const fileResponse = await window.fetch(API_URL, {
+        const fileResponse = await githubApiFetch(API_URL, {
             headers: { 'Authorization': "token " + GITHUB_TOKEN },
             cache: 'no-store'
         });

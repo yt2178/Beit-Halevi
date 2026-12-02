@@ -4,7 +4,7 @@ import {
     REPO_OWNER, REPO_NAME, SITE_CONFIG_PATH,
     GITHUB_TOKEN,
     showStatus, hideStatus, encodeToBase64, decodeBase64ToUtf8,
-    logEvent
+    logEvent, githubApiFetch
 } from './admin-core.js';
 import { putWithShaRetry } from './admin-core.js';
 
@@ -47,7 +47,7 @@ function safeSet(obj, key, val) {
 export async function loadSiteConfig() {
     try {
         const API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/" + SITE_CONFIG_PATH;
-        const res = await window.fetch(API_URL, {
+        const res = await githubApiFetch(API_URL, {
             headers: { 'Authorization': "token " + GITHUB_TOKEN }
         });
 
@@ -332,7 +332,9 @@ export async function pingIndexNow() {
         const url = 'https://yt2178.github.io/';
         const endpoint = `https://api.indexnow.org/indexnow?url=${encodeURIComponent(url)}&key=${key}&keyLocation=${encodeURIComponent(keyLocation)}`;
         
+        console.log('IndexNow ping sending:', endpoint);
         await fetch(endpoint, { mode: 'no-cors' });
+        console.log('IndexNow ping sent successfully (opaque no-cors response).');
         if (statusEl) {
             statusEl.textContent = '✅ נשלח בהצלחה ל-Bing, Copilot ו-ChatGPT!';
             statusEl.style.color = '#27ae60';

@@ -1394,6 +1394,26 @@ html, body {
     line-height: 1.5;
 }
 
+.dashboard-badge {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: #ef4444;
+    color: #fff;
+    font-size: 0.8rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 8px rgba(239, 68, 68, 0.45);
+    line-height: 1;
+    z-index: 2;
+}
+
 .news-item-admin:hover {
     transform: translateY(-2px);
     box-shadow: 0 4px 12px rgba(0,0,0,0.1);

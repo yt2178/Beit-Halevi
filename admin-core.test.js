@@ -1,4 +1,4 @@
-import { decodeBase64ToUtf8, sendPushNotification, putWithShaRetry, encodeToBase64, logEvent, updateGithubAuth, getAppsScriptSecret, uploadFileToDrive } from './admin-core.js';
+import { decodeBase64ToUtf8, sendPushNotification, putWithShaRetry, encodeToBase64, logEvent, updateGithubAuth, getAppsScriptSecret, uploadFileToDrive, SUB_ADMIN_TOKEN_SENTINEL, setSubAdminSession, clearSubAdminSession, isSubAdminMode, hasAdminPermission, githubApiFetch } from './admin-core.js';
 import { jest } from '@jest/globals';
 
 describe('getAppsScriptSecret', () => {
@@ -540,6 +540,41 @@ describe('uploadFileToDrive', () => {
         });
 
         await expect(uploadFileToDrive(mockFile, null)).rejects.toThrow('Apps Script upload error: Unauthorized');
+    });
+});
+
+describe('Sub-admin permissions and githubApiFetch proxy', () => {
+    afterEach(() => {
+        clearSubAdminSession();
+        updateGithubAuth(null, null);
+        jest.restoreAllMocks();
+    });
+
+    it('enforces sub-admin permissions when in sub-admin mode', () => {
+        updateGithubAuth(SUB_ADMIN_TOKEN_SENTINEL, 'הרב יאיר');
+        setSubAdminSession({ username: 'הרב יאיר', passwordHash: 'abc', permissions: ['news', 'gallery'] });
+
+        expect(isSubAdminMode()).toBe(true);
+        expect(hasAdminPermission('news')).toBe(true);
+        expect(hasAdminPermission('gallery')).toBe(true);
+        expect(hasAdminPermission('site')).toBe(false);
+    });
+
+    it('routes githubApiFetch through Apps Script proxy in sub-admin mode', async () => {
+        updateGithubAuth(SUB_ADMIN_TOKEN_SENTINEL, 'הרב יאיר');
+        setSubAdminSession({ username: 'הרב יאיר', passwordHash: 'abc', permissions: ['news'] });
+
+        window.fetch = jest.fn().mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({ success: true, status: 200, body: '{"sha":"s1"}' })
+        });
+
+        const res = await githubApiFetch('https://api.github.com/repos/yt2178/yt2178.github.io/contents/data/news.json');
+        expect(res.ok).toBe(true);
+        expect(await res.json()).toEqual({ sha: 's1' });
+        const callBody = JSON.parse(window.fetch.mock.calls[0][1].body);
+        expect(callBody.action).toBe('githubProxy');
+        expect(callBody.path).toBe('data/news.json');
     });
 });
 

@@ -39,6 +39,7 @@ describe('admin-tasks module', () => {
             GITHUB_TOKEN: 'test_github_token',
             showStatus: mockShowStatus,
             hideStatus: mockHideStatus,
+            githubApiFetch: (...args) => window.fetch(...args),
             encodeToBase64: (str) => {
                 const encoder = new TextEncoder();
                 const bytes = encoder.encode(str);

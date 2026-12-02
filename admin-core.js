@@ -13,6 +13,9 @@ export const HISTORY_JSON_PATH = 'data/history.json';
 export const SITE_CONFIG_PATH = 'data/site-config.json';
 export const GALLERY_JSON_PATH = 'data/gallery.json';
 export const TASKS_JSON_PATH = 'data/admin-tasks.json';
+export const SUB_ADMINS_JSON_PATH = 'data/sub-admins.json';
+export const SUB_ADMIN_TOKEN_SENTINEL = 'SUB_ADMIN_SESSION';
+export const SUB_ADMIN_SESSION_KEY = 'admin_sub_admin_session';
 export const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwb3KCUkzLCyofjUwUFxUh_Fx7zgbxG1EEKUFXLnB9uziKlXHJMbKKZV7GHO_jb8CqkUA/exec";
 export function getAppsScriptSecret() {
     if (typeof process !== 'undefined' && process.env && process.env.APPS_SCRIPT_SECRET) {
@@ -54,6 +57,117 @@ let tokenExpiry = 0;
 export function updateGithubAuth(token, username) {
     GITHUB_TOKEN = token;
     GITHUB_USERNAME = username;
+}
+
+export function getSubAdminSession() {
+    try {
+        const raw = sessionStorage.getItem(SUB_ADMIN_SESSION_KEY);
+        return raw ? JSON.parse(raw) : null;
+    } catch {
+        return null;
+    }
+}
+
+export function setSubAdminSession(sessionObj) {
+    sessionStorage.setItem(SUB_ADMIN_SESSION_KEY, JSON.stringify(sessionObj));
+}
+
+export function clearSubAdminSession() {
+    sessionStorage.removeItem(SUB_ADMIN_SESSION_KEY);
+}
+
+export function isSubAdminMode() {
+    return GITHUB_TOKEN === SUB_ADMIN_TOKEN_SENTINEL && !!getSubAdminSession();
+}
+
+export function hasAdminPermission(permKey) {
+    if (!isSubAdminMode()) return true;
+    const sess = getSubAdminSession();
+    return Array.isArray(sess?.permissions) && sess.permissions.includes(permKey);
+}
+
+export async function hashPasswordSha256(password) {
+    const data = new TextEncoder().encode(String(password || ''));
+    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(hashBuffer))
+        .map(b => b.toString(16).padStart(2, '0'))
+        .join('');
+}
+
+export async function syncServerGithubToken(token) {
+    if (!APPS_SCRIPT_URL || !token || token === SUB_ADMIN_TOKEN_SENTINEL) return false;
+    try {
+        const res = await window.fetch(APPS_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'setGithubToken',
+                secret: getAppsScriptSecret(),
+                token
+            })
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        return !!data.success;
+    } catch {
+        return false;
+    }
+}
+
+export async function githubApiFetch(urlOrPath, options = {}) {
+    if (!isSubAdminMode()) {
+        const headers = { ...(options.headers || {}) };
+        if (GITHUB_TOKEN && !headers['Authorization']) {
+            headers['Authorization'] = 'token ' + GITHUB_TOKEN;
+        }
+        return window.fetch(urlOrPath, { ...options, headers });
+    }
+
+    const sess = getSubAdminSession();
+    const prefix = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/`;
+    const path = urlOrPath.startsWith(prefix)
+        ? urlOrPath.slice(prefix.length).split('?')[0]
+        : urlOrPath.replace(/^\/+/, '');
+
+    const res = await window.fetch(APPS_SCRIPT_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+            action: 'githubProxy',
+            secret: getAppsScriptSecret(),
+            username: sess.username,
+            passwordHash: sess.passwordHash,
+            path,
+            method: (options.method || 'GET').toUpperCase(),
+            body: options.body || null
+        })
+    });
+
+    if (!res.ok) {
+        return {
+            ok: false,
+            status: res.status,
+            json: async () => ({ error: `HTTP ${res.status}` }),
+            text: async () => `HTTP ${res.status}`
+        };
+    }
+
+    const data = await res.json();
+    if (!data.success) {
+        return {
+            ok: false,
+            status: 403,
+            json: async () => ({ message: data.error || 'Proxy error' }),
+            text: async () => data.error || 'Proxy error'
+        };
+    }
+
+    const status = Number(data.status || 200);
+    const bodyText = String(data.body || '');
+    return {
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => JSON.parse(bodyText || '{}'),
+        text: async () => bodyText
+    };
 }
 
 // ============================================================
@@ -350,10 +464,10 @@ export async function putWithShaRetry(API_URL, payloadObj, token, initialSha = n
         if (sha) bodyObj.sha = sha;
 
         try {
-            const res = await window.fetch(API_URL, {
+            const res = await githubApiFetch(API_URL, {
                 method: 'PUT',
                 headers: {
-                    'Authorization': "token " + token,
+                    ...(token ? { 'Authorization': "token " + token } : {}),
                     'Content-Type': 'application/json'
                 },
                 body: JSON.stringify(bodyObj),
@@ -368,8 +482,8 @@ export async function putWithShaRetry(API_URL, payloadObj, token, initialSha = n
             if (res.status === 409 || res.status === 422 || (res.status === 500 && attempt < maxRetries)) {
                 console.warn(`Conflict/Error (${res.status}) on attempt ${attempt}. Refetching latest...`);
                 try {
-                    const latest = await window.fetch(API_URL, {
-                        headers: { 'Authorization': "token " + token },
+                    const latest = await githubApiFetch(API_URL, {
+                        headers: token ? { 'Authorization': "token " + token } : {},
                         cache: 'no-store'
                     });
                     if (latest.ok) {
@@ -499,7 +613,7 @@ export async function logEvent(action, type = 'general') {
         let historyArray = [];
         let sha = null;
 
-        const response = await window.fetch(API_URL, { headers: { 'Authorization': "token " + GITHUB_TOKEN } });
+        const response = await githubApiFetch(API_URL, { headers: { 'Authorization': "token " + GITHUB_TOKEN } });
         if (response.ok) {
             const fileData = await response.json();
             sha = fileData.sha;

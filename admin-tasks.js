@@ -3,7 +3,7 @@ import {
     REPO_OWNER, REPO_NAME, TASKS_JSON_PATH,
     GITHUB_TOKEN,
     showStatus, hideStatus, encodeToBase64, decodeBase64ToUtf8,
-    putWithShaRetry, logEvent
+    putWithShaRetry, logEvent, githubApiFetch
 } from './admin-core.js';
 
 let allTasks = [];
@@ -27,7 +27,7 @@ export async function loadAndRenderTasks() {
     
     try {
         const API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/" + TASKS_JSON_PATH;
-        const res = await window.fetch(API_URL, {
+        const res = await githubApiFetch(API_URL, {
             headers: { 'Authorization': "token " + GITHUB_TOKEN },
             cache: 'no-store'
         });
@@ -149,8 +149,26 @@ function renderTasks() {
 }
 
 let debounceSyncTimer = null;
+let authWriteBlocked = false;
+
+function showTasksPermissionNotice(msg) {
+    const section = document.getElementById('tasks-section');
+    if (!section) return;
+    let notice = document.getElementById('tasks-auth-notice');
+    if (!notice) {
+        notice = document.createElement('div');
+        notice.id = 'tasks-auth-notice';
+        notice.style.cssText = 'background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:10px 14px;border-radius:8px;margin-bottom:12px;font-size:0.9rem;';
+        const card = section.querySelector('.admin-card');
+        if (card) card.prepend(notice);
+    }
+    notice.textContent = msg;
+}
+
 function triggerAutoSync() {
     hasUnsavedChanges = true;
+    localStorage.setItem(LOCAL_TASKS_KEY, JSON.stringify(allTasks));
+    if (authWriteBlocked) return;
     if (debounceSyncTimer) clearTimeout(debounceSyncTimer);
     debounceSyncTimer = setTimeout(() => {
         forceSyncTasks();
@@ -194,8 +212,10 @@ function deleteTask(index) {
     }
 }
 
-export async function forceSyncTasks() {
+export async function forceSyncTasks(isManual = false) {
     if (!hasUnsavedChanges) return;
+    if (isManual) authWriteBlocked = false;
+    if (authWriteBlocked) return;
 
     showStatus('מעדכן משימות ב-GitHub...', 50);
     const API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/contents/" + TASKS_JSON_PATH;
@@ -215,6 +235,9 @@ export async function forceSyncTasks() {
             const data = await res.json();
             tasksSha = data.content.sha;
             hasUnsavedChanges = false;
+            authWriteBlocked = false;
+            const notice = document.getElementById('tasks-auth-notice');
+            if (notice) notice.remove();
             localStorage.removeItem(LOCAL_TASKS_KEY); // מחיקת השמירה המקומית
             logEvent('עדכן משימות לביצוע', 'tasks');
             showStatus('המשימות נשמרו בהצלחה! ✅', 100);
@@ -223,6 +246,11 @@ export async function forceSyncTasks() {
             throw new Error('Failed to save tasks');
         }
     } catch (err) {
+        if (err.noRetry) {
+            authWriteBlocked = true;
+            localStorage.setItem(LOCAL_TASKS_KEY, JSON.stringify(allTasks));
+            showTasksPermissionNotice('⚠️ אין הרשאת כתיבה ל-GitHub (403). המשימות נשמרות מקומית בדפדפן בלבד עד שתתחבר עם טוקן מתאים.');
+        }
         showStatus(`שגיאה בשמירת משימות: ${err.message}`, null, true);
     }
 }

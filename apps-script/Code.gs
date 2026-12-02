@@ -54,6 +54,18 @@ function doPost(e) {
         authorize_(data);
         result = getBingStats_(data);
         break;
+      case 'setGithubToken':
+        authorize_(data);
+        result = setGithubToken_(data);
+        break;
+      case 'subAdminLogin':
+        authorize_(data);
+        result = subAdminLogin_(data);
+        break;
+      case 'githubProxy':
+        authorize_(data);
+        result = githubProxy_(data);
+        break;
       default:
         result = { success: false, error: 'Unknown action' };
     }
@@ -228,6 +240,107 @@ function getBingStats_(data) {
     throw new Error('Bing statistics request failed');
   }
   return { success: true, d: result.d || [] };
+}
+
+function setGithubToken_(data) {
+  const token = cleanText_(data.token, 500);
+  if (!token) throw new Error('GitHub token is required');
+  PropertiesService.getScriptProperties().setProperty('GITHUB_TOKEN', token);
+  return { success: true };
+}
+
+function getSubAdminsList_(githubToken) {
+  const apiUrl = 'https://api.github.com/repos/yt2178/yt2178.github.io/contents/data/sub-admins.json';
+  const headers = { 'Accept': 'application/vnd.github.v3+json', 'User-Agent': 'BeitHalevi-AppsScript' };
+  if (githubToken) headers['Authorization'] = 'token ' + githubToken;
+  const res = UrlFetchApp.fetch(apiUrl, { headers: headers, muteHttpExceptions: true });
+  if (res.getResponseCode() === 200) {
+    const fileData = JSON.parse(res.getContentText() || '{}');
+    if (fileData.content) {
+      const decoded = Utilities.newBlob(Utilities.base64Decode(fileData.content.replace(/\n/g, ''))).getDataAsString('UTF-8');
+      return JSON.parse(decoded || '[]');
+    }
+  }
+  const rawRes = UrlFetchApp.fetch('https://yt2178.github.io/data/sub-admins.json', { muteHttpExceptions: true });
+  if (rawRes.getResponseCode() === 200) {
+    return JSON.parse(rawRes.getContentText() || '[]');
+  }
+  return [];
+}
+
+function subAdminLogin_(data) {
+  const username = cleanText_(data.username, 120);
+  const passwordHash = cleanText_(data.passwordHash, 128);
+  if (!username || !passwordHash) throw new Error('שם משתמש וסיסמה נדרשים');
+
+  const githubToken = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN') || '';
+  const list = getSubAdminsList_(githubToken);
+  const user = list.find(function(u) {
+    return u && u.username === username && u.passwordHash === passwordHash;
+  });
+  if (!user) throw new Error('שם משתמש או סיסמה שגויים');
+
+  return {
+    success: true,
+    username: user.username,
+    permissions: Array.isArray(user.permissions) ? user.permissions : [],
+    hasServerToken: !!githubToken
+  };
+}
+
+function isPathAllowedForSubAdmin_(path, permissions) {
+  const perms = Array.isArray(permissions) ? permissions : [];
+  if (path === 'data/history.json') return true;
+  if (path === 'data/news.json') return perms.indexOf('news') !== -1;
+  if (path === 'data/gallery.json') return perms.indexOf('gallery') !== -1;
+  if (path === 'data/deleted_messages.json') return perms.indexOf('messages') !== -1;
+  if (path === 'data/admin-tasks.json') return perms.indexOf('tasks') !== -1;
+  if (path === 'data/site-config.json') return perms.indexOf('site') !== -1;
+  return false;
+}
+
+function githubProxy_(data) {
+  const username = cleanText_(data.username, 120);
+  const passwordHash = cleanText_(data.passwordHash, 128);
+  const path = cleanText_(data.path, 300).replace(/^\/+/, '');
+  const method = (cleanText_(data.method || 'GET', 10) || 'GET').toUpperCase();
+
+  if (!username || !passwordHash || !path) throw new Error('Missing proxy parameters');
+  if (method !== 'GET' && method !== 'PUT') throw new Error('Method not allowed');
+
+  const githubToken = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN');
+  if (!githubToken) throw new Error('המנהל הראשי טרם חיבר את טוקן השרת (Apps Script)');
+
+  const list = getSubAdminsList_(githubToken);
+  const user = list.find(function(u) {
+    return u && u.username === username && u.passwordHash === passwordHash;
+  });
+  if (!user) throw new Error('אימות מנהל משנה נכשל');
+  if (!isPathAllowedForSubAdmin_(path, user.permissions)) {
+    throw new Error('אין הרשאה לגשת לקובץ זה: ' + path);
+  }
+
+  const url = 'https://api.github.com/repos/yt2178/yt2178.github.io/contents/' + path;
+  const options = {
+    method: method.toLowerCase(),
+    headers: {
+      'Authorization': 'token ' + githubToken,
+      'Accept': 'application/vnd.github.v3+json',
+      'User-Agent': 'BeitHalevi-AppsScript'
+    },
+    muteHttpExceptions: true
+  };
+  if (method === 'PUT' && data.body) {
+    options.contentType = 'application/json';
+    options.payload = typeof data.body === 'string' ? data.body : JSON.stringify(data.body);
+  }
+
+  const res = UrlFetchApp.fetch(url, options);
+  return {
+    success: true,
+    status: res.getResponseCode(),
+    body: res.getContentText()
+  };
 }
 
 function authorize_(data) {
