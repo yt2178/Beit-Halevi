@@ -16,7 +16,7 @@ export const TASKS_JSON_PATH = 'data/admin-tasks.json';
 export const SUB_ADMINS_JSON_PATH = 'data/sub-admins.json';
 export const SUB_ADMIN_TOKEN_SENTINEL = 'SUB_ADMIN_SESSION';
 export const SUB_ADMIN_SESSION_KEY = 'admin_sub_admin_session';
-export const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwb3KCUkzLCyofjUwUFxUh_Fx7zgbxG1EEKUFXLnB9uziKlXHJMbKKZV7GHO_jb8CqkUA/exec";
+export const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbySAqcW20IIhn_7znZGfmYLUJWvaRbSvW7iGRI7oWH9x8RR1hWqmVaH--gzfo6LR3b3mA/exec";
 export function getAppsScriptSecret() {
     if (typeof process !== 'undefined' && process.env && process.env.APPS_SCRIPT_SECRET) {
         return process.env.APPS_SCRIPT_SECRET;

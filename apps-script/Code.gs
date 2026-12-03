@@ -280,9 +280,10 @@ function subAdminLogin_(data) {
   const githubToken = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN') || '';
   const list = getSubAdminsList_(githubToken);
   const user = list.find(function(u) {
-    return u && u.username === username && u.passwordHash === passwordHash;
+    return u && u.username === username;
   });
-  if (!user) throw new Error('שם משתמש או סיסמה שגויים');
+  if (!user) throw new Error('שם המשתמש שגוי');
+  if (user.passwordHash !== passwordHash) throw new Error('הסיסמה שגויה');
 
   return {
     success: true,

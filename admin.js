@@ -1242,7 +1242,12 @@ async function initAdmin() {
                 }, 800);
             } catch (err) {
                 hideStatus();
-                if (msgEl) msgEl.textContent = err.message || 'שגיאה בהתחברות';
+                const isNetworkErr = !err.message || err.message === 'Failed to fetch' || err.name === 'TypeError';
+                if (msgEl) {
+                    msgEl.textContent = isNetworkErr
+                        ? 'שגיאת תקשורת מול השרת — נא לבדוק חיבור אינטרנט ולנסות שוב.'
+                        : err.message;
+                }
             }
         });
     }
