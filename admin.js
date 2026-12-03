@@ -281,6 +281,8 @@ function showAdminPanel() {
 
         const lBtn = document.getElementById('logout-btn');
         if (lBtn) lBtn.style.display = 'inline-block';
+        const mainTokenBtn = document.getElementById('main-admin-token-btn');
+        if (mainTokenBtn) mainTokenBtn.style.display = 'none';
 
         if (hasAdminPermission('news')) loadAndRenderNewsList();
         if (hasAdminPermission('gallery')) loadAndRenderGallery();
@@ -295,6 +297,8 @@ function showAdminPanel() {
         loginSection.style.display = 'block';
         const lBtn = document.getElementById('logout-btn');
         if (lBtn) lBtn.style.display = 'none';
+        const mainTokenBtn = document.getElementById('main-admin-token-btn');
+        if (mainTokenBtn) mainTokenBtn.style.display = 'inline-block';
 
         // [חדש] עדכון תצוגת תפריט תחתון
     }
@@ -1168,26 +1172,24 @@ async function initAdmin() {
 
     showAdminPanel();
 
-    // החלפת לשוניות כניסה (מנהל משנה / מנהל ראשי)
-    const tabSubLogin = document.getElementById('tab-sub-admin-login');
-    const tabMainLogin = document.getElementById('tab-main-admin-login');
+    // כפתור כניסת מנהל ראשי (טוקן) בראש המסך + חזרה לכניסת משתמש רגילה
+    const mainTokenBtn = document.getElementById('main-admin-token-btn');
+    const backToUserBtn = document.getElementById('back-to-user-login-btn');
     const subLoginForm = document.getElementById('sub-admin-login-form');
-    if (tabSubLogin && tabMainLogin && subLoginForm && loginForm) {
-        tabSubLogin.addEventListener('click', () => {
-            subLoginForm.style.display = 'block';
-            loginForm.style.display = 'none';
-            tabSubLogin.classList.remove('secondary');
-            tabSubLogin.style.background = '#1a4b84';
-            tabMainLogin.classList.add('secondary');
-            tabMainLogin.style.background = '';
-        });
-        tabMainLogin.addEventListener('click', () => {
+    const loginCardTitle = document.getElementById('login-card-title');
+    if (mainTokenBtn && subLoginForm && loginForm) {
+        mainTokenBtn.addEventListener('click', () => {
             subLoginForm.style.display = 'none';
             loginForm.style.display = 'block';
-            tabMainLogin.classList.remove('secondary');
-            tabMainLogin.style.background = '#1a4b84';
-            tabSubLogin.classList.add('secondary');
-            tabSubLogin.style.background = '';
+            if (loginCardTitle) loginCardTitle.textContent = 'כניסת מנהל ראשי (טוקן)';
+            document.getElementById('github-token')?.focus();
+        });
+    }
+    if (backToUserBtn && subLoginForm && loginForm) {
+        backToUserBtn.addEventListener('click', () => {
+            loginForm.style.display = 'none';
+            subLoginForm.style.display = 'block';
+            if (loginCardTitle) loginCardTitle.textContent = 'כניסת מנהלים';
         });
     }
 
@@ -1416,18 +1418,13 @@ if (loginForm) {
         const customAdminNameInput = document.getElementById('custom-admin-name');
         const tokenInput = document.getElementById('github-token').value.trim();
 
-        let adminDisplayName = '';
-        if (adminNameSelect) {
+        let adminDisplayName = 'ידידיה תפילין';
+        if (adminNameSelect && adminNameSelect.value) {
             if (adminNameSelect.value === 'custom') {
-                adminDisplayName = customAdminNameInput ? customAdminNameInput.value.trim() : '';
+                adminDisplayName = customAdminNameInput ? customAdminNameInput.value.trim() : 'ידידיה תפילין';
             } else {
                 adminDisplayName = adminNameSelect.value;
             }
-        }
-
-        if (!adminDisplayName) {
-            showStatus('אנא בחר שם מנהל או הקלד שם.', null, true);
-            return;
         }
 
         showStatus('מבצע אימות מול GitHub...', 40);

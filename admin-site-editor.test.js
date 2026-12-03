@@ -232,7 +232,8 @@ describe('admin-site-editor', () => {
     describe('pingIndexNow', () => {
         it('should handle ping success', async () => {
             const fetchSpy = jest.spyOn(window, 'fetch').mockResolvedValueOnce({
-                ok: true
+                ok: true,
+                json: async () => ({ success: true, status: 200 })
             });
 
             const statusEl = document.getElementById('indexnow-status');
@@ -241,10 +242,10 @@ describe('admin-site-editor', () => {
             await pingIndexNow();
 
             expect(fetchSpy).toHaveBeenCalledWith(
-                expect.stringContaining('url=https%3A%2F%2Fyt2178.github.io%2F&'),
-                { mode: 'no-cors' }
+                expect.stringContaining('script.google.com'),
+                expect.objectContaining({ method: 'POST' })
             );
-            expect(statusEl.textContent).toContain('נשלח בהצלחה');
+            expect(statusEl.textContent).toContain('HTTP 200');
             expect(btn.disabled).toBe(false);
         });
 

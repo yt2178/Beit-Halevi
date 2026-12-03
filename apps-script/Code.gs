@@ -66,6 +66,10 @@ function doPost(e) {
         authorize_(data);
         result = githubProxy_(data);
         break;
+      case 'pingIndexNow':
+        authorize_(data);
+        result = pingIndexNow_(data);
+        break;
       default:
         result = { success: false, error: 'Unknown action' };
     }
@@ -339,6 +343,22 @@ function githubProxy_(data) {
   return {
     success: true,
     status: res.getResponseCode(),
+    body: res.getContentText()
+  };
+}
+
+function pingIndexNow_(data) {
+  const targetUrl = cleanText_(data.url || 'https://yt2178.github.io/', 500);
+  const key = '24896f10ac3d42c5a84385b89040c587';
+  const keyLocation = 'https://yt2178.github.io/24896f10ac3d42c5a84385b89040c587.txt';
+  const endpoint = 'https://api.indexnow.org/indexnow?url=' + encodeURIComponent(targetUrl) +
+    '&key=' + encodeURIComponent(key) +
+    '&keyLocation=' + encodeURIComponent(keyLocation);
+  const res = UrlFetchApp.fetch(endpoint, { muteHttpExceptions: true });
+  const status = res.getResponseCode();
+  return {
+    success: status >= 200 && status < 300,
+    status: status,
     body: res.getContentText()
   };
 }

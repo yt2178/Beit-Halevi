@@ -2,7 +2,7 @@
 
 import {
     REPO_OWNER, REPO_NAME, SITE_CONFIG_PATH,
-    GITHUB_TOKEN,
+    GITHUB_TOKEN, APPS_SCRIPT_URL, getAppsScriptSecret,
     showStatus, hideStatus, encodeToBase64, decodeBase64ToUtf8,
     logEvent, githubApiFetch
 } from './admin-core.js';
@@ -327,16 +327,24 @@ export async function pingIndexNow() {
     if (btn) btn.disabled = true;
 
     try {
-        const key = '24896f10ac3d42c5a84385b89040c587';
-        const keyLocation = 'https://yt2178.github.io/24896f10ac3d42c5a84385b89040c587.txt';
-        const url = 'https://yt2178.github.io/';
-        const endpoint = `https://api.indexnow.org/indexnow?url=${encodeURIComponent(url)}&key=${key}&keyLocation=${encodeURIComponent(keyLocation)}`;
-        
-        console.log('IndexNow ping sending:', endpoint);
-        await fetch(endpoint, { mode: 'no-cors' });
-        console.log('IndexNow ping sent successfully (opaque no-cors response).');
+        const targetUrl = 'https://yt2178.github.io/';
+        console.log('IndexNow ping sending via Apps Script for:', targetUrl);
+        const res = await fetch(APPS_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'pingIndexNow',
+                secret: getAppsScriptSecret(),
+                url: targetUrl
+            })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        console.log('IndexNow real server response:', data);
+        if (!data.success) {
+            throw new Error(`IndexNow החזיר סטטוס ${data.status || 'לא ידוע'}`);
+        }
         if (statusEl) {
-            statusEl.textContent = '✅ נשלח בהצלחה ל-Bing, Copilot ו-ChatGPT!';
+            statusEl.textContent = `✅ נשלח ואושר בהצלחה (HTTP ${data.status}) ל-Bing, Copilot ו-ChatGPT!`;
             statusEl.style.color = '#27ae60';
         }
     } catch (err) {
