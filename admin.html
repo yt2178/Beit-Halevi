@@ -93,6 +93,7 @@
                 </form>
 
                 <form id="login-form" onsubmit="return false;" style="display:none;">
+                    <input type="text" autocomplete="username" value="ידידיה תפילין" style="display:none;" aria-hidden="true">
                     <div class="input-group">
                         <i class="fas fa-key input-icon"></i>
                         <input type="password" id="github-token" placeholder="GitHub Personal Access Token" required
@@ -600,7 +601,7 @@
                     <input type="hidden" id="edit-sub-admin-original-name" value="">
                     <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:14px;">
                         <input type="text" id="new-sub-admin-username" placeholder="שם משתמש" required>
-                        <input type="password" id="new-sub-admin-password" placeholder="סיסמה (בעריכה: השאר ריק לשמירת הקיימת)">
+                        <input type="password" id="new-sub-admin-password" placeholder="סיסמה (בעריכה: השאר ריק לשמירת הקיימת)" autocomplete="new-password">
                     </div>
                     <div style="margin-bottom:16px;">
                         <strong style="display:block; margin-bottom:8px;">הרשאות גישה:</strong>
