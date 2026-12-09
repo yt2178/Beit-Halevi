@@ -9,7 +9,7 @@ import {
     GITHUB_TOKEN, updateGithubAuth,
     isSubAdminMode, hasAdminPermission, getSubAdminSession, setSubAdminSession,
     clearSubAdminSession, hashPasswordSha256, syncServerGithubToken, githubApiFetch,
-    showStatus, hideStatus, encodeToBase64, decodeBase64ToUtf8,
+    showStatus, hideStatus, encodeToBase64, decodeBase64ToUtf8, parseCSV,
     initGoogleLogin, logEvent,
     sendPushNotification,
     uploadFileToDrive, makeFilePublic, verifyGitHubToken
@@ -345,6 +345,7 @@ function navigateTo(sectionId) {
     const target = document.getElementById(sectionId);
     if (target) target.style.display = 'block';
 
+    if (sectionId === 'dashboard-section' && hasAdminPermission('messages')) updateMessagesBadgeCount();
     if (sectionId === 'history-section') loadAndRenderHistory();
     if (sectionId === 'messages-section') loadAndRenderMessages();
     if (sectionId === 'tasks-section') loadAndRenderTasks();
@@ -763,14 +764,17 @@ function createMessageCardElement(timestamp, name, email, body, messageId) {
 }
 
 function setMessagesBadge(count) {
-    const badge = document.getElementById('messages-badge');
-    if (!badge) return;
-    if (count > 0) {
-        badge.textContent = count > 99 ? '99+' : String(count);
-        badge.style.display = 'inline-flex';
-    } else {
-        badge.style.display = 'none';
-    }
+    const label = count > 99 ? '99+' : String(count);
+    ['messages-badge', 'bnav-messages-badge'].forEach((id) => {
+        const badge = document.getElementById(id);
+        if (!badge) return;
+        if (count > 0) {
+            badge.textContent = label;
+            badge.style.display = 'inline-flex';
+        } else {
+            badge.style.display = 'none';
+        }
+    });
 }
 
 async function updateMessagesBadgeCount() {
@@ -959,12 +963,7 @@ async function handleDeleteMessage(messageId) {
     }
 }
 
-// פונקציית עזר פשוטה לפיענוח CSV (מתחשבת במירכאות)
-function parseCSV(text) {
-    return text.split('\n').map(line =>
-        line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/).map(val => val.replace(/"/g, '').trim())
-    );
-}
+// פיענוח CSV תקני מתבצע דרך parseCSV המיובאת מ-admin-core.js
 
 
 // עריכת ידיעה קיימת

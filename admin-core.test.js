@@ -1,4 +1,4 @@
-import { decodeBase64ToUtf8, sendPushNotification, putWithShaRetry, encodeToBase64, logEvent, updateGithubAuth, getAppsScriptSecret, uploadFileToDrive, SUB_ADMIN_TOKEN_SENTINEL, setSubAdminSession, clearSubAdminSession, isSubAdminMode, hasAdminPermission, githubApiFetch } from './admin-core.js';
+import { decodeBase64ToUtf8, sendPushNotification, putWithShaRetry, encodeToBase64, logEvent, updateGithubAuth, getAppsScriptSecret, uploadFileToDrive, SUB_ADMIN_TOKEN_SENTINEL, setSubAdminSession, clearSubAdminSession, isSubAdminMode, hasAdminPermission, githubApiFetch, parseCSV } from './admin-core.js';
 import { jest } from '@jest/globals';
 
 describe('getAppsScriptSecret', () => {
@@ -575,6 +575,22 @@ describe('Sub-admin permissions and githubApiFetch proxy', () => {
         const callBody = JSON.parse(window.fetch.mock.calls[0][1].body);
         expect(callBody.action).toBe('githubProxy');
         expect(callBody.path).toBe('data/news.json');
+    });
+});
+
+describe('parseCSV', () => {
+    it('keeps multi-line quoted messages with commas as a single row', () => {
+        const csv = [
+            'חותמת זמן,NAME,EMAIL,MESSAGE',
+            '"22.11.2026, 10:59:53",בדיקת מערכת,test@example.com,"שורה ראשונה, עם פסיק\nשורה שנייה, עם עוד פסיק, ועוד\nשורה שלישית עם ""מרכאות"""'
+        ].join('\r\n');
+
+        const rows = parseCSV(csv);
+        expect(rows).toHaveLength(2);
+        expect(rows[1][0]).toBe('22.11.2026, 10:59:53');
+        expect(rows[1][1]).toBe('בדיקת מערכת');
+        expect(rows[1][2]).toBe('test@example.com');
+        expect(rows[1][3]).toBe('שורה ראשונה, עם פסיק\nשורה שנייה, עם עוד פסיק, ועוד\nשורה שלישית עם "מרכאות"');
     });
 });
 

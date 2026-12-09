@@ -741,3 +741,60 @@ export async function sendPushNotification(title, message, isUpdate = false) {
         console.error("Error sending push notification:", err);
     }
 }
+
+/**
+ * RFC-4180 compliant CSV parser that preserves newlines and escaped quotes inside quoted fields.
+ */
+export function parseCSV(text) {
+    if (!text) return [];
+    const rows = [];
+    let currentRow = [];
+    let currentVal = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+
+        if (inQuotes) {
+            if (ch === '"' && next === '"') {
+                currentVal += '"';
+                i++;
+            } else if (ch === '"') {
+                inQuotes = false;
+            } else if (ch === '\r' && next === '\n') {
+                currentVal += '\n';
+                i++;
+            } else {
+                currentVal += ch;
+            }
+        } else {
+            if (ch === '"') {
+                inQuotes = true;
+            } else if (ch === ',') {
+                currentRow.push(currentVal.trim());
+                currentVal = '';
+            } else if (ch === '\r' && next === '\n') {
+                currentRow.push(currentVal.trim());
+                if (currentRow.some(cell => cell !== '')) rows.push(currentRow);
+                currentRow = [];
+                currentVal = '';
+                i++;
+            } else if (ch === '\n' || ch === '\r') {
+                currentRow.push(currentVal.trim());
+                if (currentRow.some(cell => cell !== '')) rows.push(currentRow);
+                currentRow = [];
+                currentVal = '';
+            } else {
+                currentVal += ch;
+            }
+        }
+    }
+
+    if (currentVal !== '' || currentRow.length > 0) {
+        currentRow.push(currentVal.trim());
+        if (currentRow.some(cell => cell !== '')) rows.push(currentRow);
+    }
+
+    return rows;
+}
