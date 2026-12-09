@@ -3,9 +3,9 @@
 // ============================================================
 
 import {
-    REPO_OWNER, REPO_NAME, JSON_FILE_PATH, HISTORY_JSON_PATH, SUB_ADMINS_JSON_PATH,
+    REPO_OWNER, REPO_NAME, JSON_FILE_PATH, HISTORY_JSON_PATH,
     SUB_ADMIN_TOKEN_SENTINEL,
-    MESSAGES_SHEET_URL, APPS_SCRIPT_URL, getAppsScriptSecret,
+    MESSAGES_SHEET_URL, APPS_SCRIPT_URL, getAppsScriptAuth, setAppsScriptSessionToken,
     GITHUB_TOKEN, updateGithubAuth,
     isSubAdminMode, hasAdminPermission, getSubAdminSession, setSubAdminSession,
     clearSubAdminSession, hashPasswordSha256, syncServerGithubToken, githubApiFetch,
@@ -307,6 +307,7 @@ function showAdminPanel() {
 function logout() {
     if (confirm('האם אתה בטוח שברצונך לצאת?')) {
         clearSubAdminSession();
+        setAppsScriptSessionToken(null);
         sessionStorage.removeItem(GITHUB_TOKEN_KEY);
         sessionStorage.removeItem(GITHUB_USERNAME_KEY);
         sessionStorage.removeItem('onesignal_rest_key');
@@ -654,7 +655,7 @@ async function fetchMessagesFromSheet() {
                 method: 'POST',
                 body: JSON.stringify({
                     action: "getMessages",
-                    secret: getAppsScriptSecret()
+                    ...getAppsScriptAuth()
                 })
             });
             if (response.ok) {
@@ -1212,7 +1213,6 @@ async function initAdmin() {
                     method: 'POST',
                     body: JSON.stringify({
                         action: 'subAdminLogin',
-                        secret: getAppsScriptSecret(),
                         username,
                         passwordHash
                     })
@@ -1220,6 +1220,9 @@ async function initAdmin() {
                 const data = await res.json();
                 if (!res.ok || !data.success) {
                     throw new Error(data.error || 'שם משתמש או סיסמה שגויים');
+                }
+                if (data.sessionToken) {
+                    setAppsScriptSessionToken(data.sessionToken);
                 }
                 setSubAdminSession({
                     username: data.username,
@@ -1445,7 +1448,7 @@ if (loginForm) {
                 sessionStorage.setItem(GITHUB_TOKEN_KEY, tokenInput);
 
                 showStatus('התחברות הצליחה! ברוך הבא.', 100);
-                syncServerGithubToken(tokenInput);
+                await syncServerGithubToken(tokenInput);
                 logEvent('התחבר למערכת', 'login');
                 setTimeout(() => {
                     hideStatus();
@@ -1468,18 +1471,36 @@ if (addNewsForm) {
 // ניהול משתמשים והרשאות (מנהלי משנה) - למנהל הראשי בלבד
 // ============================================================
 let cachedSubAdmins = [];
-let cachedSubAdminsSha = null;
 
-async function fetchSubAdminsFromGitHub() {
-    const API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/${SUB_ADMINS_JSON_PATH}`;
-    const res = await githubApiFetch(API_URL, { cache: 'no-store' });
-    if (res.status === 404) {
-        return { users: [], sha: null };
-    }
+async function fetchSubAdminsFromServer() {
+    if (!APPS_SCRIPT_URL) throw new Error('לא הוגדרה כתובת שרת (APPS_SCRIPT_URL)');
+    const res = await window.fetch(APPS_SCRIPT_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+            action: 'getSubAdmins',
+            ...getAppsScriptAuth()
+        })
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    const users = JSON.parse(decodeBase64ToUtf8((data.content || '').replace(/\n/g, '')) || '[]');
-    return { users: Array.isArray(users) ? users : [], sha: data.sha };
+    if (!data.success) throw new Error(data.error || 'טעינת משתמשים נכשלה');
+    return Array.isArray(data.users) ? data.users : [];
+}
+
+async function saveSubAdminsToServer(users) {
+    if (!APPS_SCRIPT_URL) throw new Error('לא הוגדרה כתובת שרת (APPS_SCRIPT_URL)');
+    const res = await window.fetch(APPS_SCRIPT_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+            action: 'saveSubAdmins',
+            ...getAppsScriptAuth(),
+            users
+        })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error || 'שמירת משתמשים נכשלה');
+    return Array.isArray(data.users) ? data.users : [];
 }
 
 function resetSubAdminForm() {
@@ -1498,9 +1519,8 @@ async function loadAndRenderSubAdmins() {
     if (!container || isSubAdminMode()) return;
     container.textContent = 'טוען משתמשים...';
     try {
-        const { users, sha } = await fetchSubAdminsFromGitHub();
+        const users = await fetchSubAdminsFromServer();
         cachedSubAdmins = users;
-        cachedSubAdminsSha = sha;
         container.replaceChildren();
         if (users.length === 0) {
             const p = document.createElement('p');
@@ -1586,37 +1606,26 @@ async function handleSaveSubAdmin(e) {
 
     showStatus('שומר משתמש...', 40);
     try {
-        const { users, sha } = await fetchSubAdminsFromGitHub();
+        const users = await fetchSubAdminsFromServer();
         const existingIdx = users.findIndex(u => u.username === (origName || username));
-        let passwordHash = existingIdx >= 0 ? users[existingIdx].passwordHash : '';
-        if (password) {
-            passwordHash = await hashPasswordSha256(password);
-        }
+        const passwordHash = password ? await hashPasswordSha256(password) : '';
 
         const record = {
             username,
             passwordHash,
-            permissions,
-            updatedAt: new Date().toISOString()
+            permissions
         };
         if (existingIdx >= 0) {
-            users[existingIdx] = { ...users[existingIdx], ...record };
+            users[existingIdx] = record;
         } else {
-            users.push({ ...record, createdAt: new Date().toISOString() });
+            users.push(record);
         }
 
-        const API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/${SUB_ADMINS_JSON_PATH}`;
-        const res = await putWithShaRetry(API_URL, {
-            message: `עדכון משתמש מנהל משנה: ${username}`,
-            content: encodeToBase64(JSON.stringify(users, null, 2)),
-            branch: 'main'
-        }, GITHUB_TOKEN, sha, 3);
-
-        if (!res || !res.ok) throw new Error('שמירה ל-GitHub נכשלה');
+        await saveSubAdminsToServer(users);
         await syncServerGithubToken(GITHUB_TOKEN);
         logEvent(`עדכן הרשאות משתמש: ${username}`, 'users');
         resetSubAdminForm();
-        showStatus('המשתמש נשמר בהצלחה! ✅', 100);
+        showStatus('המשתמש נשמר בהצלחה בשרת! ✅', 100);
         setTimeout(hideStatus, 1500);
         await loadAndRenderSubAdmins();
     } catch (err) {
@@ -1629,15 +1638,9 @@ async function handleDeleteSubAdmin(username) {
     if (!confirm(`למחוק את המשתמש "${username}"?`)) return;
     showStatus('מוחק משתמש...', 50);
     try {
-        const { users, sha } = await fetchSubAdminsFromGitHub();
+        const users = await fetchSubAdminsFromServer();
         const updated = users.filter(u => u.username !== username);
-        const API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/${SUB_ADMINS_JSON_PATH}`;
-        const res = await putWithShaRetry(API_URL, {
-            message: `מחיקת משתמש מנהל משנה: ${username}`,
-            content: encodeToBase64(JSON.stringify(updated, null, 2)),
-            branch: 'main'
-        }, GITHUB_TOKEN, sha, 3);
-        if (!res || !res.ok) throw new Error('מחיקה נכשלה');
+        await saveSubAdminsToServer(updated);
         logEvent(`מחק משתמש: ${username}`, 'users');
         showStatus('המשתמש נמחק', 100);
         setTimeout(hideStatus, 1200);

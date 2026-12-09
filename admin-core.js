@@ -16,15 +16,16 @@ export const TASKS_JSON_PATH = 'data/admin-tasks.json';
 export const SUB_ADMINS_JSON_PATH = 'data/sub-admins.json';
 export const SUB_ADMIN_TOKEN_SENTINEL = 'SUB_ADMIN_SESSION';
 export const SUB_ADMIN_SESSION_KEY = 'admin_sub_admin_session';
+export const APPS_SCRIPT_SESSION_KEY = 'admin_apps_script_session';
 export const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbySAqcW20IIhn_7znZGfmYLUJWvaRbSvW7iGRI7oWH9x8RR1hWqmVaH--gzfo6LR3b3mA/exec";
 export function getAppsScriptSecret() {
     if (typeof process !== 'undefined' && process.env && process.env.APPS_SCRIPT_SECRET) {
         return process.env.APPS_SCRIPT_SECRET;
     }
     if (typeof window !== 'undefined') {
-        return window.APPS_SCRIPT_SECRET || sessionStorage.getItem('apps_script_secret') || "beit_halevi_secret_2026";
+        return window.APPS_SCRIPT_SECRET || sessionStorage.getItem('apps_script_secret') || '';
     }
-    return "beit_halevi_secret_2026";
+    return '';
 }
 export const APPS_SCRIPT_SECRET = getAppsScriptSecret();
 export const MESSAGES_SHEET_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRpxzvw-KY5zHaayaA6eaDMJ4OG8DxvrPHfBpC7_yI0TBlnMyGZm378VJiv3vJOmdSqtjon7SaPWVno/pub?output=csv";
@@ -94,19 +95,57 @@ export async function hashPasswordSha256(password) {
         .join('');
 }
 
+export function getAppsScriptSessionToken() {
+    try {
+        return sessionStorage.getItem(APPS_SCRIPT_SESSION_KEY) || '';
+    } catch {
+        return '';
+    }
+}
+
+export function setAppsScriptSessionToken(token) {
+    try {
+        if (token) sessionStorage.setItem(APPS_SCRIPT_SESSION_KEY, token);
+        else sessionStorage.removeItem(APPS_SCRIPT_SESSION_KEY);
+    } catch { /* ignore */ }
+}
+
+export function getAppsScriptAuth() {
+    const auth = {};
+    const sessToken = getAppsScriptSessionToken();
+    if (sessToken) auth.sessionToken = sessToken;
+
+    if (isSubAdminMode()) {
+        const sess = getSubAdminSession();
+        if (sess?.username && sess?.passwordHash) {
+            auth.username = sess.username;
+            auth.passwordHash = sess.passwordHash;
+        }
+    } else if (GITHUB_TOKEN && GITHUB_TOKEN !== SUB_ADMIN_TOKEN_SENTINEL) {
+        auth.githubToken = GITHUB_TOKEN;
+    }
+
+    const secret = getAppsScriptSecret();
+    if (secret) auth.secret = secret;
+    return auth;
+}
+
 export async function syncServerGithubToken(token) {
     if (!APPS_SCRIPT_URL || !token || token === SUB_ADMIN_TOKEN_SENTINEL) return false;
     try {
         const res = await window.fetch(APPS_SCRIPT_URL, {
             method: 'POST',
             body: JSON.stringify({
-                action: 'setGithubToken',
-                secret: getAppsScriptSecret(),
+                action: 'mainAdminLogin',
+                ...getAppsScriptAuth(),
                 token
             })
         });
         if (!res.ok) return false;
         const data = await res.json();
+        if (data.success && data.sessionToken) {
+            setAppsScriptSessionToken(data.sessionToken);
+        }
         return !!data.success;
     } catch {
         return false;
@@ -132,7 +171,7 @@ export async function githubApiFetch(urlOrPath, options = {}) {
         method: 'POST',
         body: JSON.stringify({
             action: 'githubProxy',
-            secret: getAppsScriptSecret(),
+            ...getAppsScriptAuth(),
             username: sess.username,
             passwordHash: sess.passwordHash,
             path,
@@ -353,7 +392,7 @@ export async function uploadFileToDrive(file, token = null) {
 
             const payload = {
                 action: "uploadImage",
-                secret: getAppsScriptSecret(),
+                ...getAppsScriptAuth(),
                 filename: file.name,
                 mimeType: file.type || 'image/jpeg',
                 base64: base64Data
@@ -685,7 +724,7 @@ export async function sendPushNotification(title, message, isUpdate = false) {
         try {
             const scriptPayload = {
                 action: "sendPush",
-                secret: getAppsScriptSecret(),
+                ...getAppsScriptAuth(),
                 appId: appIdStr,
                 restKey: restKey,
                 title: title,

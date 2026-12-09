@@ -1,4 +1,4 @@
-import { decodeBase64ToUtf8, sendPushNotification, putWithShaRetry, encodeToBase64, logEvent, updateGithubAuth, getAppsScriptSecret, uploadFileToDrive, SUB_ADMIN_TOKEN_SENTINEL, setSubAdminSession, clearSubAdminSession, isSubAdminMode, hasAdminPermission, githubApiFetch, parseCSV } from './admin-core.js';
+import { decodeBase64ToUtf8, sendPushNotification, putWithShaRetry, encodeToBase64, logEvent, updateGithubAuth, getAppsScriptSecret, getAppsScriptAuth, setAppsScriptSessionToken, uploadFileToDrive, SUB_ADMIN_TOKEN_SENTINEL, setSubAdminSession, clearSubAdminSession, isSubAdminMode, hasAdminPermission, githubApiFetch, parseCSV } from './admin-core.js';
 import { jest } from '@jest/globals';
 
 describe('getAppsScriptSecret', () => {
@@ -32,11 +32,22 @@ describe('getAppsScriptSecret', () => {
         expect(getAppsScriptSecret()).toBe('session_secret_789');
     });
 
-    it('should return default secret when no secret is configured in env, window, or session', () => {
+    it('should return empty string when no secret is configured in env, window, or session', () => {
         delete process.env.APPS_SCRIPT_SECRET;
         delete window.APPS_SCRIPT_SECRET;
         sessionStorage.removeItem('apps_script_secret');
-        expect(getAppsScriptSecret()).toBe('beit_halevi_secret_2026');
+        expect(getAppsScriptSecret()).toBe('');
+    });
+
+    it('should build sessionToken and role auth in getAppsScriptAuth without hardcoded secret', () => {
+        setAppsScriptSessionToken('sess_abc');
+        updateGithubAuth('ghp_test', 'yt2178');
+        const auth = getAppsScriptAuth();
+        expect(auth.sessionToken).toBe('sess_abc');
+        expect(auth.githubToken).toBe('ghp_test');
+        expect(auth.secret).toBeUndefined();
+        setAppsScriptSessionToken(null);
+        updateGithubAuth(null, null);
     });
 });
 

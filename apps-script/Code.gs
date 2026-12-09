@@ -35,39 +35,46 @@ function doPost(e) {
         result = submitContact_(data);
         break;
       case 'uploadImage':
-        authorize_(data);
+        authorize_(data, 'gallery');
         result = uploadImage_(data);
         break;
       case 'getMessages':
-        authorize_(data);
+        authorize_(data, 'messages');
         result = getMessages_();
         break;
       case 'sendPush':
-        authorize_(data);
+        authorize_(data, ['news', 'gallery']);
         result = sendPush_(data);
         break;
       case 'getOneSignalStats':
-        authorize_(data);
+        authorize_(data, 'analytics');
         result = getOneSignalStats_();
         break;
       case 'getBingStats':
-        authorize_(data);
+        authorize_(data, 'analytics');
         result = getBingStats_(data);
         break;
+      case 'mainAdminLogin':
       case 'setGithubToken':
-        authorize_(data);
-        result = setGithubToken_(data);
+        result = mainAdminLogin_(data);
         break;
       case 'subAdminLogin':
-        authorize_(data);
         result = subAdminLogin_(data);
+        break;
+      case 'getSubAdmins':
+        authorize_(data, 'main_only');
+        result = getSubAdmins_();
+        break;
+      case 'saveSubAdmins':
+        authorize_(data, 'main_only');
+        result = saveSubAdmins_(data);
         break;
       case 'githubProxy':
         authorize_(data);
         result = githubProxy_(data);
         break;
       case 'pingIndexNow':
-        authorize_(data);
+        authorize_(data, ['news', 'site']);
         result = pingIndexNow_(data);
         break;
       default:
@@ -246,30 +253,106 @@ function getBingStats_(data) {
   return { success: true, d: result.d || [] };
 }
 
-function setGithubToken_(data) {
-  const token = cleanText_(data.token, 500);
-  if (!token) throw new Error('GitHub token is required');
-  PropertiesService.getScriptProperties().setProperty('GITHUB_TOKEN', token);
-  return { success: true };
+const GITHUB_OWNER = 'yt2178';
+const SESSION_TTL_SECONDS = 21600; // 6 hours (Apps Script CacheService max)
+
+function createSession_(sessionObj) {
+  const sessionToken = Utilities.getUuid() + '_' + Utilities.getUuid();
+  CacheService.getScriptCache().put('sess_' + sessionToken, JSON.stringify(sessionObj), SESSION_TTL_SECONDS);
+  return sessionToken;
 }
 
-function getSubAdminsList_(githubToken) {
-  const apiUrl = 'https://api.github.com/repos/yt2178/yt2178.github.io/contents/data/sub-admins.json';
-  const headers = { 'Accept': 'application/vnd.github.v3+json', 'User-Agent': 'BeitHalevi-AppsScript' };
-  if (githubToken) headers['Authorization'] = 'token ' + githubToken;
-  const res = UrlFetchApp.fetch(apiUrl, { headers: headers, muteHttpExceptions: true });
-  if (res.getResponseCode() === 200) {
-    const fileData = JSON.parse(res.getContentText() || '{}');
-    if (fileData.content) {
-      const decoded = Utilities.newBlob(Utilities.base64Decode(fileData.content.replace(/\n/g, ''))).getDataAsString('UTF-8');
-      return JSON.parse(decoded || '[]');
-    }
+function verifyGithubOwnerToken_(token) {
+  const clean = cleanText_(token, 500);
+  if (!clean) return null;
+  const res = UrlFetchApp.fetch('https://api.github.com/user', {
+    headers: {
+      'Authorization': 'token ' + clean,
+      'Accept': 'application/vnd.github.v3+json',
+      'User-Agent': 'BeitHalevi-AppsScript'
+    },
+    muteHttpExceptions: true
+  });
+  if (res.getResponseCode() !== 200) return null;
+  const user = JSON.parse(res.getContentText() || '{}');
+  if (!user.login || String(user.login).toLowerCase() !== GITHUB_OWNER.toLowerCase()) {
+    return null;
   }
-  const rawRes = UrlFetchApp.fetch('https://yt2178.github.io/data/sub-admins.json', { muteHttpExceptions: true });
-  if (rawRes.getResponseCode() === 200) {
-    return JSON.parse(rawRes.getContentText() || '[]');
+  return user;
+}
+
+function mainAdminLogin_(data) {
+  const token = cleanText_(data.githubToken || data.token, 500);
+  if (!token) throw new Error('GitHub token is required');
+  const user = verifyGithubOwnerToken_(token);
+  if (!user) throw new Error('Unauthorized: טוקן GitHub אינו תקין או אינו שייך לבעל המאגר');
+
+  PropertiesService.getScriptProperties().setProperty('GITHUB_TOKEN', token);
+  const sessionToken = createSession_({
+    role: 'main',
+    username: user.name || user.login,
+    permissions: ['*']
+  });
+  return {
+    success: true,
+    sessionToken: sessionToken,
+    username: user.name || user.login
+  };
+}
+
+function getSubAdminsList_() {
+  const raw = PropertiesService.getScriptProperties().getProperty('SUB_ADMINS_JSON');
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    } catch (e) {}
   }
   return [];
+}
+
+function saveSubAdminsList_(list) {
+  PropertiesService.getScriptProperties().setProperty('SUB_ADMINS_JSON', JSON.stringify(list || []));
+}
+
+function getSubAdmins_() {
+  const list = getSubAdminsList_().map(function(u) {
+    return {
+      username: u.username,
+      permissions: Array.isArray(u.permissions) ? u.permissions : []
+    };
+  });
+  return { success: true, users: list };
+}
+
+function saveSubAdmins_(data) {
+  const incoming = Array.isArray(data.users) ? data.users : null;
+  if (!incoming) throw new Error('רשימת משתמשים לא תקינה');
+
+  const existing = getSubAdminsList_();
+  const existingByName = {};
+  existing.forEach(function(u) {
+    if (u && u.username) existingByName[u.username] = u;
+  });
+
+  const nextList = incoming.map(function(u) {
+    const username = cleanText_(u.username, 120);
+    if (!username) throw new Error('שם משתמש חסר');
+    const perms = Array.isArray(u.permissions) ? u.permissions : [];
+    let passwordHash = cleanText_(u.passwordHash, 128);
+    if (!passwordHash && existingByName[username]) {
+      passwordHash = existingByName[username].passwordHash;
+    }
+    if (!passwordHash) throw new Error('נדרשת סיסמה עבור ' + username);
+    return {
+      username: username,
+      passwordHash: passwordHash,
+      permissions: perms
+    };
+  });
+
+  saveSubAdminsList_(nextList);
+  return getSubAdmins_();
 }
 
 function subAdminLogin_(data) {
@@ -278,17 +361,25 @@ function subAdminLogin_(data) {
   if (!username || !passwordHash) throw new Error('שם משתמש וסיסמה נדרשים');
 
   const githubToken = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN') || '';
-  const list = getSubAdminsList_(githubToken);
+  const list = getSubAdminsList_();
   const user = list.find(function(u) {
     return u && u.username === username;
   });
   if (!user) throw new Error('שם המשתמש שגוי');
   if (user.passwordHash !== passwordHash) throw new Error('הסיסמה שגויה');
 
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  const sessionToken = createSession_({
+    role: 'sub',
+    username: user.username,
+    permissions: perms
+  });
+
   return {
     success: true,
+    sessionToken: sessionToken,
     username: user.username,
-    permissions: Array.isArray(user.permissions) ? user.permissions : [],
+    permissions: perms,
     hasServerToken: !!githubToken
   };
 }
@@ -305,24 +396,31 @@ function isPathAllowedForSubAdmin_(path, permissions) {
 }
 
 function githubProxy_(data) {
-  const username = cleanText_(data.username, 120);
-  const passwordHash = cleanText_(data.passwordHash, 128);
   const path = cleanText_(data.path, 300).replace(/^\/+/, '');
   const method = (cleanText_(data.method || 'GET', 10) || 'GET').toUpperCase();
 
-  if (!username || !passwordHash || !path) throw new Error('Missing proxy parameters');
+  if (!path) throw new Error('Missing proxy path');
   if (method !== 'GET' && method !== 'PUT') throw new Error('Method not allowed');
 
   const githubToken = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN');
   if (!githubToken) throw new Error('המנהל הראשי טרם חיבר את טוקן השרת (Apps Script)');
 
-  const list = getSubAdminsList_(githubToken);
-  const user = list.find(function(u) {
-    return u && u.username === username && u.passwordHash === passwordHash;
-  });
-  if (!user) throw new Error('אימות מנהל משנה נכשל');
-  if (!isPathAllowedForSubAdmin_(path, user.permissions)) {
-    throw new Error('אין הרשאה לגשת לקובץ זה: ' + path);
+  const session = data._session;
+  if (!session || session.role !== 'main') {
+    const username = cleanText_(data.username, 120);
+    const passwordHash = cleanText_(data.passwordHash, 128);
+    let perms = session && Array.isArray(session.permissions) ? session.permissions : null;
+    if (!perms) {
+      const list = getSubAdminsList_();
+      const user = list.find(function(u) {
+        return u && u.username === username && u.passwordHash === passwordHash;
+      });
+      if (!user) throw new Error('אימות מנהל משנה נכשל');
+      perms = user.permissions;
+    }
+    if (!isPathAllowedForSubAdmin_(path, perms)) {
+      throw new Error('אין הרשאה לגשת לקובץ זה: ' + path);
+    }
   }
 
   const url = 'https://api.github.com/repos/yt2178/yt2178.github.io/contents/' + path;
@@ -364,9 +462,61 @@ function pingIndexNow_(data) {
   };
 }
 
-function authorize_(data) {
-  const expectedSecret = PropertiesService.getScriptProperties().getProperty('ADMIN_SECRET') || 'beit_halevi_secret_2026';
-  if (!data.secret || data.secret !== expectedSecret) throw new Error('Unauthorized');
+function hasPermission_(session, requiredPerm) {
+  if (!requiredPerm) return true;
+  if (!session) return false;
+  if (session.role === 'main') return true;
+  if (requiredPerm === 'main_only') return false;
+  const perms = Array.isArray(session.permissions) ? session.permissions : [];
+  if (Array.isArray(requiredPerm)) {
+    return requiredPerm.some(function(p) { return perms.indexOf(p) !== -1; });
+  }
+  return perms.indexOf(requiredPerm) !== -1;
+}
+
+function authorize_(data, requiredPerm) {
+  let session = null;
+
+  // 1. Check cached sessionToken
+  if (data.sessionToken) {
+    const raw = CacheService.getScriptCache().get('sess_' + cleanText_(data.sessionToken, 200));
+    if (raw) {
+      try { session = JSON.parse(raw); } catch (e) {}
+    }
+  }
+
+  // 2. Fallback: verify main admin GitHub token directly
+  if (!session && (data.githubToken || data.token)) {
+    const user = verifyGithubOwnerToken_(data.githubToken || data.token);
+    if (user) {
+      session = { role: 'main', username: user.name || user.login, permissions: ['*'] };
+    }
+  }
+
+  // 3. Fallback: verify sub-admin credentials against ScriptProperties
+  if (!session && data.username && data.passwordHash) {
+    const uname = cleanText_(data.username, 120);
+    const phash = cleanText_(data.passwordHash, 128);
+    const list = getSubAdminsList_();
+    const user = list.find(function(u) {
+      return u && u.username === uname && u.passwordHash === phash;
+    });
+    if (user) {
+      session = { role: 'sub', username: user.username, permissions: Array.isArray(user.permissions) ? user.permissions : [] };
+    }
+  }
+
+  // 4. Optional private ADMIN_SECRET configured explicitly in ScriptProperties
+  if (!session && data.secret) {
+    const expectedSecret = PropertiesService.getScriptProperties().getProperty('ADMIN_SECRET');
+    if (expectedSecret && data.secret === expectedSecret) {
+      session = { role: 'main', username: 'admin', permissions: ['*'] };
+    }
+  }
+
+  if (!session) throw new Error('Unauthorized');
+  if (!hasPermission_(session, requiredPerm)) throw new Error('Forbidden');
+  data._session = session;
 }
 
 function cleanText_(value, maxLength) {

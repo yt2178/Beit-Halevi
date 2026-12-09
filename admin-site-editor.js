@@ -2,7 +2,7 @@
 
 import {
     REPO_OWNER, REPO_NAME, SITE_CONFIG_PATH,
-    GITHUB_TOKEN, APPS_SCRIPT_URL, getAppsScriptSecret,
+    GITHUB_TOKEN, APPS_SCRIPT_URL, getAppsScriptAuth,
     showStatus, hideStatus, encodeToBase64, decodeBase64ToUtf8,
     logEvent, githubApiFetch
 } from './admin-core.js';
@@ -333,7 +333,7 @@ export async function pingIndexNow() {
             method: 'POST',
             body: JSON.stringify({
                 action: 'pingIndexNow',
-                secret: getAppsScriptSecret(),
+                ...getAppsScriptAuth(),
                 url: targetUrl
             })
         });
