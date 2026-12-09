@@ -374,6 +374,9 @@ export async function uploadFileToDrive(file, token = null) {
                         if (data.error) {
                             lastErr = new Error(`Apps Script upload error: ${data.error}`);
                             console.warn(`Apps Script upload attempt ${attempt} returned error:`, data.error);
+                            if (String(data.error).toLowerCase().includes('unauthorized')) {
+                                break;
+                            }
                         }
                     } else {
                         lastErr = new Error(`Apps Script upload attempt ${attempt} returned HTTP status ${res.status}`);
