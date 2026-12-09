@@ -143,8 +143,6 @@ document.addEventListener('DOMContentLoaded', () => {
     galleryListContainer = document.getElementById('gallery-list-container');
     albumPreview = document.getElementById('albumPreview');
     const albumThumbnailUrlInput = document.getElementById('albumThumbnailUrl');
-    if (albumImagesInput) albumImagesInput.addEventListener('change', handleFileSelect); // <--- הקוד הזה נכון!
-
 
     /* ----------------- יצירת אזור תצוגה מקדימה אם לא קיים ----------------- */
     if (!albumPreview && albumImagesInput) {
@@ -525,16 +523,20 @@ async function handleGallerySubmit(e) {
     if (_gallerySubmitting) { if (submitBtn) submitBtn.disabled = false; return; }
     _gallerySubmitting = true;
 
-    if (!albumTitle) {
-        showStatus('נא להזין שם לאלבום', null, true);
+    const failValidation = (msg) => {
+        showStatus(msg, null, true);
         if (submitBtn) submitBtn.disabled = false;
+        _gallerySubmitting = false;
+    };
+
+    if (!albumTitle) {
+        failValidation('נא להזין שם לאלבום');
         return;
     }
 
     // בדיקת אורך כותרת
     if (albumTitle.length < 2 || albumTitle.length > 100) {
-        showStatus('שם האלבום חייב להיות בין 2 ל-100 תווים.', null, true);
-        if (submitBtn) submitBtn.disabled = false;
+        failValidation('שם האלבום חייב להיות בין 2 ל-100 תווים.');
         return;
     }
 
@@ -545,8 +547,7 @@ async function handleGallerySubmit(e) {
         } catch (e) {
             // אם זה לא URL תקין וזה לא מקומי (blob)
             if (!albumThumbnailUrlInput.value.startsWith('blob:')) {
-                showStatus('כתובת תמונת השער אינה תקינה.', null, true);
-                if (submitBtn) submitBtn.disabled = false;
+                failValidation('כתובת תמונת השער אינה תקינה.');
                 return;
             }
         }
@@ -557,30 +558,26 @@ async function handleGallerySubmit(e) {
 
         // בדיקת סוג קובץ (רק תמונות)
         if (!file.type.startsWith('image/')) {
-            showStatus(`הקובץ "${file.name}" אינו תמונה. אנא העלה רק קבצי תמונות.`, null, true);
-            if (submitBtn) submitBtn.disabled = false;
+            failValidation(`הקובץ "${file.name}" אינו תמונה. אנא העלה רק קבצי תמונות.`);
             return;
         }
 
-        // בדיקת גודל קובץ (מקסימום 10MB)
+        // בדיקת גודל קובץ (מקסימלי 10MB)
         const maxSizeInBytes = 10 * 1024 * 1024;
         if (file.size > maxSizeInBytes) {
-            showStatus(`הקובץ "${file.name}" גדול מדי. הגודל המקסימלי המותר הוא 10MB.`, null, true);
-            if (submitBtn) submitBtn.disabled = false;
+            failValidation(`הקובץ "${file.name}" גדול מדי. הגודל המקסימלי המותר הוא 10MB.`);
             return;
         }
     }
 
     const existingImagesCount = document.getElementById('albumPreview')?.children.length || 0;
     if (albumImages.length === 0 && existingImagesCount === 0) {
-        showStatus('נא לבחור לפחות תמונה אחת לאלבום.', null, true);
-        if (submitBtn) submitBtn.disabled = false;
+        failValidation('נא לבחור לפחות תמונה אחת לאלבום.');
         return;
     }
 
     if (!albumThumbnailUrlInput?.value) {
-        showStatus('יש לבחור תמונת שער מתוך התמונות שהעלית, או להעלות חדשה, על ידי לחיצה על הכוכבית.', null, true);
-        if (submitBtn) submitBtn.disabled = false;
+        failValidation('יש לבחור תמונת שער מתוך התמונות שהעלית, או להעלות חדשה, על ידי לחיצה על הכוכבית.');
         return;
     }
 
@@ -605,22 +602,44 @@ async function handleGallerySubmit(e) {
 
         // 2. איסוף רשימת התמונות הסופית מה-DOM
         const previewItems = albumPreview.querySelectorAll('.album-preview-item');
-        const totalItems = previewItems.length;
-        let processedCount = 0;
-
-        showStatus(`מתחיל עיבוד והעלאה של ${totalItems} תמונות...`, 40);
-
         const selectedFilesMap = new Map(selectedFiles.map(f => [f.localUrl, f]));
         const previewItemsArray = Array.from(previewItems);
         const results = new Array(previewItemsArray.length);
         const uploadTasks = [];
+
+        let totalNewImages = 0;
+        for (let i = 0; i < previewItemsArray.length; i++) {
+            const item = previewItemsArray[i];
+            const img = item.querySelector('img');
+            if (item.dataset.existing !== '1' && selectedFilesMap.get(img.src)) {
+                totalNewImages++;
+            }
+        }
+
+        let compressedCount = 0;
+        let uploadedCount = 0;
+        let lastCompInfo = '';
+
+        const updateGalleryProgressUI = () => {
+            if (totalNewImages === 0) {
+                showStatus('מעדכן את רשימת התמונות...', 60);
+                return;
+            }
+            const lines = [
+                `דחיסת תמונות: ${compressedCount} מתוך ${totalNewImages}${lastCompInfo ? ` (${lastCompInfo})` : ''}`,
+                `העלאה לדרייב: ${uploadedCount} מתוך ${totalNewImages}`
+            ].join('\n');
+            const pct = Math.round(35 + ((compressedCount + uploadedCount) / (totalNewImages * 2)) * 50);
+            showStatus(lines, pct);
+        };
+
+        updateGalleryProgressUI();
 
         for (let i = 0; i < previewItemsArray.length; i++) {
             const item = previewItemsArray[i];
             const img = item.querySelector('img');
 
             if (item.dataset.existing === '1') {
-                processedCount++;
                 results[i] = img.getAttribute('src');
             } else {
                 const fileObj = selectedFilesMap.get(img.src);
@@ -641,11 +660,17 @@ async function handleGallerySubmit(e) {
                             console.warn("Compression failed, uploading original:", compressErr);
                         }
 
+                        compressedCount++;
+                        lastCompInfo = compInfo;
+                        console.log(`[Gallery] דחיסה ${compressedCount}/${totalNewImages} (${fileToUpload.name}): ${compInfo}`);
+                        updateGalleryProgressUI();
+
                         const fileId = await uploadFileToDrive(fileToUpload, googleAccessToken);
                         const publicUrl = await makeFilePublic(fileId, googleAccessToken);
 
-                        processedCount++;
-                        showStatus(`מעלה תמונות לדרייב (${processedCount}/${totalItems}) [${compInfo}]...`, 40 + (processedCount / totalItems * 40));
+                        uploadedCount++;
+                        console.log(`[Gallery] הועלתה תמונה ${uploadedCount}/${totalNewImages} (${fileToUpload.name}) -> ${publicUrl}`);
+                        updateGalleryProgressUI();
 
                         results[i] = publicUrl;
                     });
@@ -726,8 +751,8 @@ async function handleGallerySubmit(e) {
         }, GITHUB_TOKEN, fileData.sha, 3, transformFn);
 
         if (updateResponse && updateResponse.ok) {
-            showStatus('האלבום נשמר בהצלחה!', 100);
-            setTimeout(hideStatus, 1500);
+            showStatus('האלבום הועלה ונשמר בהצלחה! ✅', 100);
+            setTimeout(hideStatus, 3500);
             logEvent(`${isUpdate ? 'עדכן' : 'הוסיף'} אלבום: ${albumTitleInput.value}`, 'gallery');
             
             // [חדש] התראה על הוספת/עדכון אלבום

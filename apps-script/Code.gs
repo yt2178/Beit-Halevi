@@ -54,6 +54,10 @@ function doPost(e) {
         authorize_(data, 'analytics');
         result = getBingStats_(data);
         break;
+      case 'getSearchConsoleStats':
+        authorize_(data, 'analytics');
+        result = getSearchConsoleStats_();
+        break;
       case 'mainAdminLogin':
       case 'setGithubToken':
         result = mainAdminLogin_(data);
@@ -238,8 +242,45 @@ function getOneSignalStats_() {
   return { success: true, app: app, notifications: notifications.notifications || [] };
 }
 
+function getSearchConsoleStats_() {
+  const token = ScriptApp.getOAuthToken();
+  const today = new Date();
+  const end = new Date(today.getTime() - 2 * 86400000);
+  const start = new Date(end.getTime() - 28 * 86400000);
+  const fmt = function(d) { return d.toISOString().split('T')[0]; };
+  const candidates = [
+    'https://yt2178.github.io/',
+    'https://yt2178.github.io',
+    'sc-domain:yt2178.github.io'
+  ];
+  let lastErr = 'No Search Console property matched';
+  for (let i = 0; i < candidates.length; i++) {
+    const site = candidates[i];
+    const queryUrl = 'https://searchconsole.googleapis.com/webmasters/v3/sites/' +
+      encodeURIComponent(site) + '/searchAnalytics/query';
+    const res = UrlFetchApp.fetch(queryUrl, {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { Authorization: 'Bearer ' + token },
+      payload: JSON.stringify({
+        startDate: fmt(start),
+        endDate: fmt(end),
+        dimensions: ['page'],
+        rowLimit: 5
+      }),
+      muteHttpExceptions: true
+    });
+    if (res.getResponseCode() >= 200 && res.getResponseCode() < 300) {
+      return { success: true, site: site, data: JSON.parse(res.getContentText() || '{}') };
+    }
+    lastErr = 'HTTP ' + res.getResponseCode() + ': ' + res.getContentText();
+  }
+  throw new Error(lastErr);
+}
+
 function getBingStats_(data) {
-  const apiKey = cleanText_(data.bingApiKey, 500);
+  const properties = PropertiesService.getScriptProperties();
+  const apiKey = cleanText_(data.bingApiKey || properties.getProperty('BING_API_KEY'), 500);
   const siteUrl = cleanText_(data.siteUrl, 500);
   if (!apiKey || !siteUrl) throw new Error('Bing API key and site URL are required');
 

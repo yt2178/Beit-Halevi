@@ -139,6 +139,30 @@ export async function loadSearchConsoleStats(forceRefresh = false) {
     if (pagesListEl) pagesListEl.innerHTML = '<li class="analytics-loading-item">טוען נתונים מ-Search Console...</li>';
 
     try {
+        // 1. נסה תחילה למשוך דרך שרת Apps Script (ללא חלון התחברות קופץ)
+        if (APPS_SCRIPT_URL) {
+            try {
+                const scriptRes = await window.fetch(APPS_SCRIPT_URL, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        action: 'getSearchConsoleStats',
+                        ...getAppsScriptAuth()
+                    })
+                });
+                if (scriptRes.ok) {
+                    const scriptJson = await scriptRes.json();
+                    if (scriptJson.success && scriptJson.data) {
+                        gscDataCache = scriptJson.data;
+                        renderGscData(scriptJson.data);
+                        if (statusNoteEl) statusNoteEl.textContent = '28 ימים אחרונים ✓';
+                        return;
+                    }
+                }
+            } catch (scriptErr) {
+                console.warn('Apps Script GSC fallback to browser OAuth:', scriptErr);
+            }
+        }
+
         const token = await googleLogin();
         if (!token) throw new Error('נדרשת התחברות לחשבון גוגל');
 
